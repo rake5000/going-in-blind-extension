@@ -1,0 +1,10 @@
+/build/
+/.zig-cache/
+**/__pycache__/
+**/symtest*.log
+/fog_overlay_mask/fixtures/
+/fog_overlay_mask/gl-fixtures/
+/fog_overlay_mask/uniform_block.h
+/fog_overlay_mask/*fixture-sources.json
+/fog_overlay_mask/native-path-pair.json
+/fog_overlay_mask/offline-direct-probe/

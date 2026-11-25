@@ -1,0 +1,53 @@
+from pathlib import Path
+import re,json,hashlib,struct
+import argparse
+root=Path(__file__).resolve().parent
+parser=argparse.ArgumentParser(description='Generate local OpenGL regression fixtures.')
+parser.add_argument('game', type=Path)
+parser.add_argument('gib', type=Path)
+args=parser.parse_args()
+game=args.game
+mod=args.gib
+# Verify the native pairing used to choose the test fixture, not merely that
+# an arbitrary vertex/fragment pair happens to link. This reads the EXE only.
+exe=(game/'DoorKickers2.exe').read_bytes()
+pe=struct.unpack_from('<I',exe,60)[0];section=pe+24+struct.unpack_from('<H',exe,pe+20)[0]
+sections=[struct.unpack_from('<IIII',exe,section+40*i+8) for i in range(struct.unpack_from('<H',exe,pe+6)[0])]
+def image_bytes(va,n):
+ rva=va-0x140000000
+ for vs,start,size,raw in sections:
+  if start<=rva<start+size:return exe[raw+rva-start:raw+rva-start+n]
+ raise ValueError('Address outside game image')
+def load_name(va):
+ code=image_bytes(va,7);assert code[:3] in [b'\x4c\x8d\x05',b'\x48\x8d\x15']
+ address=va+7+struct.unpack_from('<i',code,3)[0]
+ return image_bytes(address,160).split(b'\0')[0].decode()
+native_fragment=load_name(0x1401414d2);native_vertex=load_name(0x1401414df)
+assert native_vertex=='data/shaders/path.vert' and native_fragment=='data/shaders/downscaleUI.frag'
+(root/'native-path-pair.json').write_text(json.dumps({'vertex':native_vertex,'fragment':native_fragment,'shaderField':'GameRenderer+0x8bc','requestCall':'0x140141528','exeSHA256':hashlib.sha256(exe).hexdigest()},indent=2)+'\n')
+records={}
+def expand(text):
+ def include(m):
+  rel=m[1].removeprefix('data/');p=mod/rel
+  if not p.exists():p=game/'data'/rel
+  data=p.read_bytes();records[str(p)]=hashlib.sha256(data).hexdigest();return expand(data.decode())
+ return re.sub(r'#pragma include\s*<([^>]+)>',include,text)
+out=root/'gl-fixtures';out.mkdir(exist_ok=True)
+defines='\n#define lowp\n#define mediump\n#define highp\n#define MAX_INSTANCES 1\n#define VERTEX_OUTPUT_POSITION\n#define LIGHTING_ENABLED\n#define FOG_OF_WAR\n'
+for name in ['patched-0-fov_mask_falloff.frag','patched-1-fov_mask_falloff.frag','patched-1-unified.frag','patched-0-area_highlight.frag']:
+ text=expand((root/'fixtures'/name).read_text())
+ extra=defines+('\n#define PIXEL_TEXTURE_DIFFUSE\n#define IS_HUMAN\n' if 'falloff' in name else '')
+ (out/name).write_text(text.replace('#version 140','#version 140'+extra,1))
+(out/'fov-mask.vert').write_text(expand((game/'data/shaders/fov_mask.vert').read_text()).replace('#version 140','#version 140'+defines,1))
+(root/'live-fixture-sources.json').write_text(json.dumps(records,indent=2)+'\n')
+
+precision='\n#define lowp\n#define mediump\n#define highp\n#define MAX_INSTANCES 1\n'
+for name in ['path.vert','unified.vert']:
+ text=expand((game/'data/shaders'/name).read_text())
+ extra=precision+('\n#define VERTEX_OUTPUT_POSITION\n#define VERTEX_COLOR\n' if name=='unified.vert' else '')
+ (out/name).write_text(text.replace('#version 140','#version 140'+extra,1))
+path_frag=expand((root/'fixtures/patched-0-downscaleUI.frag').read_text())
+(out/'grenade-path.frag').write_text(path_frag.replace('#version 140','#version 140'+precision+'\n#define VERTEX_COLOR\n#define PIXEL_TEXTURE_DIFFUSE\n',1))
+area=expand((root/'fixtures/patched-0-area_highlight.frag').read_text())
+(out/'area-ellipse.frag').write_text(area.replace('#version 140','#version 140'+precision+'\n#define VERTEX_OUTPUT_POSITION\n#define HIGHLIGHT_ELLIPSE\n',1))
+(root/'live-fixture-sources.json').write_text(json.dumps(records,indent=2)+'\n')
