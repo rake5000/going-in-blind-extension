@@ -7,16 +7,17 @@ static DK2ML_Option saved_option;
 static unsigned char renderer_code[0x14400]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x05};
 static uint32_t version=112;
 static unsigned draw_hooks;
+static bool bad_texture_offset;
 static const wchar_t *config_dir(void){return L"offline-release-config\\";}
 static uint32_t game_version(void){return version;}
 static void silent_log(const char *fmt,...){(void)fmt;}
 static void *resolve(const char *name){
     if(!strcmp(name,"Render::DrawVertexArray"))return renderer_code+0x100;
-    if(version==113&&(!strcmp(name,"Render::ActualDrawCall")||!strcmp(name,"GameRenderer::RenderPaths")))return NULL;
+    if(version>=113&&(!strcmp(name,"Render::ActualDrawCall")||!strcmp(name,"GameRenderer::RenderPaths")))return NULL;
     return renderer_code;
 }
 static int32_t field(const char *type,const char *name){
-    if(!strcmp(type,"GameRenderer")&&!strcmp(name,"m_grenadePathTexture"))return version==113?0x920:0x8d8;
+    if(!strcmp(type,"GameRenderer")&&!strcmp(name,"m_grenadePathTexture"))return bad_texture_offset?-1:(version==114?0x924:(version==113?0x920:0x8d8));
     if(!strcmp(type,"Texture")&&!strcmp(name,"id"))return 0;
     if(!strcmp(type,"sShaderProgram")&&!strcmp(name,"inModelMatrix"))return 0x10;
     return -1;
@@ -41,6 +42,30 @@ int main(void){
     memcpy(call+1,&rel,sizeof rel);
     assert(DK2ML_PluginInit(&a,NULL)==0&&options==1&&draw_hooks==2&&!enable_setting.value);
     assert(trajectory_return==(uintptr_t)(call+5));
+    version=114;
+    options=draw_hooks=0;
+    call=renderer_code+(0x159866-0x1454a0);
+    const unsigned char args[]={0x0f,0x95,0xc2,0x45,0x33,0xc0,0xc7,0x44,0x24,0x28,0x01,0x00,0x00,0x00,0xc7,0x44,0x24,0x20,0x05,0x00,0x00,0x00};
+    assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0);
+    memcpy(call-sizeof args,args,sizeof args);
+    call[0]=0xe8;
+    rel=(int32_t)((renderer_code+0x100)-(call+5));
+    memcpy(call+1,&rel,sizeof rel);
+    bad_texture_offset=true;
+    assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0);
+    bad_texture_offset=false;
+    call[-1]^=1;
+    assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0);
+    call[-1]^=1;
+    call[1]^=1;
+    assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0);
+    call[1]^=1;
+    assert(DK2ML_PluginInit(&a,NULL)==0&&options==1&&draw_hooks==2&&!enable_setting.value);
+    assert(trajectory_return==(uintptr_t)(call+5));
+    version=115;
+    options=draw_hooks=0;
+    assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0);
+    puts("PASS 114 renderer guards: reject wrong texture offset, call context, target and unsupported version before hooking");
     WritePrivateProfileStringW(NULL,NULL,NULL,path);DeleteFileW(path);RemoveDirectoryW(config_dir());
     puts("PASS shipping configuration: only master setting, persisted enable/disable, old performance settings ignored, roof/fast paths built in, no live profiler");return 0;
 }
