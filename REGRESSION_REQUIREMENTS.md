@@ -1,6 +1,6 @@
 # Regression requirements - Going In Blind Extension
 
-Baseline: GitHub 0.9.2 (DK2 112), commit 0d6ea9d6a0bb3c044d582d978a88de6405035446. User reports a newer working DK2 113 installation; local source must be recovered before behavioral equivalence is asserted.
+Baseline: recovered local 0.9.4-dev (DK2 112/113), source commit 9c82f02216b59c8b969e9e9b246698b13adc39ac. All 23 collected source files match the Git tree after normalizing CRLF to LF. All 38 collected file SHA-256 values match the collection manifest. Installed extension title: Going In Blind Rake5000 Extension.
 
 ## Required behavior
 - Hide field-of-view and grenade path/area previews on concealed interiors; reveal normally when appropriate.
@@ -11,9 +11,15 @@ Baseline: GitHub 0.9.2 (DK2 112), commit 0d6ea9d6a0bb3c044d582d978a88de640503544
 - Verify mission restart, transitions, tactical pause, execution and coexistence with other mods; compare runtime performance against the last working build.
 
 ## Gates
-- Recover and reconcile the latest local source; verify shader inputs and hashes for exact game version and base mod.
+- Recovered local source verified against Git blobs; verify collected shader inputs and game hash on validation runner.
 - Verify native symbols, member offsets, virtual calls, hook register/return contracts, shader pairing and render ordering on 114.
 - Run all existing tests (test_release, test_patch, test_live, test_live --msaa, test_live --srgb), with warnings as errors; extend for changed contracts.
 - Require exact DLL SHA-256, source commit, offline symtest success and extension-specific ready marker; no artifact eligible for installation without all required gates or explicitly documented local graphics validation.
 
-Status: requirements are provisional until the local 113 baseline is recovered. No compatibility or test pass is claimed.
+## Recovered 1.13-specific contracts
+- RenderPaths and ActualDrawCall are inlined; use RenderSceneUI scope and the DrawVertexArray/DrawClientSideBuffer wrappers.
+- The throw trajectory is selected by both the native caller return address and the bound grenade texture, not texture identity alone. Do not mask the sound circle or unrelated draws.
+- Preserve the exact 1.13 shader pair verification and failure-before-hooks regression tests.
+- Keep the 112/113 initialization tests distinct from the 114 contract.
+
+Status: exact local source recovered; no 114 compatibility or test pass claimed.
