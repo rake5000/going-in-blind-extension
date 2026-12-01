@@ -22,9 +22,23 @@ def load_name(va):
  code=image_bytes(va,7);assert code[:3] in [b'\x4c\x8d\x05',b'\x48\x8d\x15']
  address=va+7+struct.unpack_from('<i',code,3)[0]
  return image_bytes(address,160).split(b'\0')[0].decode()
-native_fragment=load_name(0x1401414d2);native_vertex=load_name(0x1401414df)
-assert native_vertex=='data/shaders/path.vert' and native_fragment=='data/shaders/downscaleUI.frag'
-(root/'native-path-pair.json').write_text(json.dumps({'vertex':native_vertex,'fragment':native_fragment,'shaderField':'GameRenderer+0x8bc','requestCall':'0x140141528','exeSHA256':hashlib.sha256(exe).hexdigest()},indent=2)+'\n')
+for fragment, vertex, request, field in (
+    (0x1401414d2,0x1401414df,0x140141528,0x8bc),
+    (0x140148142,0x14014814f,0x140148198,0x904),
+):
+    if image_bytes(fragment,3)!=b'\x4c\x8d\x05' or image_bytes(vertex,3)!=b'\x48\x8d\x15':
+        continue
+    native_fragment=load_name(fragment)
+    native_vertex=load_name(vertex)
+    if (native_vertex,native_fragment)==('data/shaders/path.vert','data/shaders/downscaleUI.frag'):
+        break
+else:
+    raise ValueError('Could not verify the native grenade trajectory shader pair')
+assert image_bytes(request,1)==b'\xe8'
+store=image_bytes(request+5,8)
+if b'\x89' not in store or struct.pack('<I',field) not in store:
+    raise ValueError('Could not verify the grenade trajectory shader field')
+(root/'native-path-pair.json').write_text(json.dumps({'vertex':native_vertex,'fragment':native_fragment,'shaderField':f'GameRenderer+{field:#x}','requestCall':hex(request),'exeSHA256':hashlib.sha256(exe).hexdigest()},indent=2)+'\n')
 records={}
 def expand(text):
  def include(m):
