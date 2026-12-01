@@ -9,15 +9,17 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Rake5000 Going In Blind Extension","0.9.2","Rake5000","",112);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.4-dev","Rake5000","",113);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope;
 static _Thread_local GLuint grenade_texture;
 static void *render_device;
 static int grenade_texture_offset;
+static bool game_113;
+static uintptr_t trajectory_return;
 static unsigned patched[5],reports;
-static unsigned reported_errors;
+static GLenum reported_errors[4];
 static int last_failure;
 static int perf_ui=-1;
 static _Thread_local struct {LiveDraw record;LiveConsumer consumer;} calls[32];
@@ -65,35 +67,80 @@ static int draw_pre(DK2ML_Regs *r,void *u){
     if(live.phase)live_draw_before(&calls[i].record);
     if(fov_scope||area_scope)live_consumer_before(&calls[i].consumer,enable_setting.value);
     bool standard=calls[i].consumer.changed;
-    if(fov_scope&&!standard&&enable_setting.value&&grenade_path_selected())live_sample_before(&calls[i].consumer,true,"rakeLiveTrajectory");
+    bool path_draw=!game_113||(r->stack&&(uintptr_t)r->stack[0]==trajectory_return);
+    if(fov_scope&&path_draw&&!standard&&enable_setting.value&&grenade_path_selected())live_sample_before(&calls[i].consumer,true,"rakeLiveTrajectory");
     wall_probe_draw(standard,!standard&&calls[i].consumer.changed);
     perf_cpu_add(cpu,P_UI);
     return DK2ML_CALL_ORIGINAL;
 }
 static void draw_post(DK2ML_Regs *r,void *u){(void)u;if(r->scratch[0]){LONGLONG cpu=perf_cpu_begin();unsigned i=(unsigned)r->scratch[0]-1;live_consumer_after(&calls[i].consumer);live_draw_after(&calls[i].record);call_depth--;perf_cpu_add(cpu,P_UI);}}
 static int ui_pre(DK2ML_Regs *r,void *u){
-    (void)r;(void)u;live_observe();if(!enable_setting.value){live.ready=false;perf_ui=perf_begin(P_UI);return DK2ML_CALL_ORIGINAL;}
+    if(game_113)paths_pre(r,u);
+    live_observe();if(!enable_setting.value){live.ready=false;perf_ui=perf_begin(P_UI);return DK2ML_CALL_ORIGINAL;}
     if(live.direct_mode?roof_direct_finish():live_finish()){
         if(!live.direct_mode)wall_finish();
         if(reports<2)api->Log("Official roof mask: mode=%s ready=%d fast-used=%d captures=%u errors=%u last=0x%x",live.direct_mode?"floor-plus-roof":"wall-supplement",live.direct_mode?live.ready:live_wall_ready,wall_roofs.fast_used,wall_roofs.passes,wall_roofs.errors,wall_roofs.error);
         if(reports++<2)api->Log("GIB mask ready: mode=%s %dx%d samples=%d phases=%u copies=%u GIB surface draws=%u skipped-blend=%u; no CPU image readback",live.direct_mode?"roof-direct":"surface",live.width,live.height,live.samples,live.phases,live.copies,live.draws,live.skipped);
     }else if(live.failure&&live.failure!=last_failure){last_failure=live.failure;api->Log("Live GIB mask unavailable: reason=%d broken=%d samples=%d depth=%d stencil=%d format=0x%x entry-error=0x%x scene-error=0x%x copy-error=0x%x alloc-error=0x%x unexpected=%u. Original FOV retained.",live.failure,live.broken,live.samples,live.depth,live.stencil,live.format,live.entry_error,live.scene_error,live.copy_error,live.allocation_error,live.unexpected);}
-    unsigned errors=live.entry_errors+live.scene_errors+live.copy_errors+live.allocation_errors;
-    if(errors!=reported_errors){reported_errors=errors;api->Log("Live GIB graphics diagnostics: pre-existing=%u (0x%x), scene=%u (0x%x), copy=%u (0x%x), allocation=%u (0x%x)",live.entry_errors,live.entry_error,live.scene_errors,live.scene_error,live.copy_errors,live.copy_error,live.allocation_errors,live.allocation_error);}
+    const GLenum errors[]={live.entry_error,live.scene_error,live.copy_error,live.allocation_error};
+    if(memcmp(errors,reported_errors,sizeof errors)!=0){
+        memcpy(reported_errors,errors,sizeof errors);
+        api->Log("Live GIB graphics diagnostics: pre-existing=0x%x, scene=0x%x, copy=0x%x, allocation=0x%x",
+                errors[0],errors[1],errors[2],errors[3]);
+    }
     wall_probe_poll();
     perf_ui=perf_begin(P_UI);
     return DK2ML_CALL_ORIGINAL;
 }
-static void ui_post(DK2ML_Regs *r,void *u){(void)r;(void)u;perf_end(perf_ui);perf_ui=-1;perf_submit();if(wall_probe.requested){wall_probe.requested=false;if(!wall_probe_save(api->GetGameDir()))api->Log("Wall coverage export unavailable or incomplete");}}
-static bool hook(const char *name,DK2ML_PreFn pre,DK2ML_PostFn post){void *p=api->ResolveSymbol(name);return p&&api->CreateSafeHook(p,pre,post,NULL)==DK2ML_OK&&api->EnableHook(p)==DK2ML_OK;}
+static void ui_post(DK2ML_Regs *r,void *u){if(game_113)paths_post(r,u);perf_end(perf_ui);perf_ui=-1;perf_submit();if(wall_probe.requested){wall_probe.requested=false;if(!wall_probe_save(api->GetGameDir()))api->Log("Wall coverage export unavailable or incomplete");}}
+static bool hook(const char *name,DK2ML_PreFn pre,DK2ML_PostFn post){
+    void *p=api->ResolveSymbol(name);
+    if(p&&api->CreateSafeHook(p,pre,post,NULL)==DK2ML_OK&&api->EnableHook(p)==DK2ML_OK)return true;
+    api->Log("Going In Blind Extension could not hook %s",name);
+    return false;
+}
+static bool configure_renderer(void){
+    const unsigned char *unified=api->ResolveSymbol("GameRenderer::SetUnifiedTextures");
+    const unsigned char prefix[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x05};
+    grenade_texture_offset=api->GetFieldOffset("GameRenderer","m_grenadePathTexture");
+    if(grenade_texture_offset!=(game_113?0x920:0x8d8)||api->GetFieldOffset("Texture","id")!=0||
+       !unified||memcmp(unified,prefix,sizeof prefix))return false;
+    int32_t displacement;
+    memcpy(&displacement,unified+sizeof prefix,sizeof displacement);
+    render_device=(void*)(unified+sizeof prefix+sizeof displacement+displacement);
+    if(game_113){
+        // 1.13 inlines RenderPaths into RenderSceneUI. Only the call after
+        // binding m_grenadePathTexture draws the grenade trajectory.
+        const unsigned char *call=unified+(0x159736-0x145380);
+        const void *draw=api->ResolveSymbol("Render::DrawVertexArray");
+        if(!draw||call[0]!=0xe8)return false;
+        memcpy(&displacement,call+1,sizeof displacement);
+        if(call+5+displacement!=draw)return false;
+        trajectory_return=(uintptr_t)(call+5);
+    }
+    return true;
+}
+static bool hook_draws(void){
+    if(!game_113)return hook("Render::ActualDrawCall",draw_pre,draw_post)&&
+                       hook("GameRenderer::RenderPaths",paths_pre,paths_post);
+    // ActualDrawCall was inlined. The two FOV passes and the area and throw
+    // shaders submit through these native wrappers. The inlined sound circle
+    // uses its separate shader and does not consume the mask.
+    return hook("Render::DrawVertexArray",draw_pre,draw_post)&&
+           hook("Render::DrawClientSideBuffer",draw_pre,draw_post);
+}
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *info){
-    (void)info;api=a;if(api->GetGameVersion()!=112||!module_enable_init(api,&enable_setting,"Enable Going In Blind Extension",changed))return 1;
-    grenade_texture_offset=api->GetFieldOffset("GameRenderer","m_grenadePathTexture");const unsigned char *unified=api->ResolveSymbol("GameRenderer::SetUnifiedTextures");
-    const unsigned char expected[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x05};
-    if(grenade_texture_offset!=0x8d8||api->GetFieldOffset("Texture","id")!=0||!unified||memcmp(unified,expected,sizeof expected))return 1;
-    int displacement;memcpy(&displacement,unified+9,4);render_device=(void*)(unified+13+displacement);
+    (void)info;api=a;
+    uint32_t version=api->GetGameVersion();
+    if(version!=112&&version!=113)return 1;
+    game_113=version==113;
+    if(!configure_renderer()){
+        api->Log("Going In Blind Extension renderer layout mismatch on %u",version);
+        return 1;
+    }
     wall_render_roofs=api->ResolveSymbol("RenderRoofsMasks");
     if(!wall_render_roofs||api->GetFieldOffset("sShaderProgram","inModelMatrix")!=0x10)return 1;
-    if(!hook("RenderRoofsMasks",roofs_pre,roofs_post)||!hook("sShaderProgram::GetShaderText",source_pre,source_post)||!hook("GameRenderer::RenderSceneSolid",solid_pre,solid_post)||!hook("GameRenderer::RenderSceneBlendAndEffects",blend_pre,blend_post)||!hook("RenderObjectsBatches",batch_pre,batch_post)||!hook("Render::ActualDrawCall",draw_pre,draw_post)||!hook("GameRenderer::RenderPaths",paths_pre,paths_post)||!hook("GameRenderer::RenderAreaHighlights",areas_pre,areas_post)||!hook("GameRenderer::RenderSceneUI",ui_pre,ui_post))return 1;
-    api->Log("Ready 0.9.2 Rake5000 Going In Blind Extension: display-name update; accepted floor/roof mask and fast fog-only path unchanged. Existing settings identity preserved.");return 0;
+    if(!module_enable_init(api,&enable_setting,"Enable Going In Blind Extension",changed)||
+       !hook("RenderRoofsMasks",roofs_pre,roofs_post)||!hook("sShaderProgram::GetShaderText",source_pre,source_post)||!hook("GameRenderer::RenderSceneSolid",solid_pre,solid_post)||!hook("GameRenderer::RenderSceneBlendAndEffects",blend_pre,blend_post)||!hook("RenderObjectsBatches",batch_pre,batch_post)||!hook_draws()||!hook("GameRenderer::RenderAreaHighlights",areas_pre,areas_post)||!hook("GameRenderer::RenderSceneUI",ui_pre,ui_post))return 1;
+    api->Log("Ready 0.9.4-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking.",version);return 0;
 }
