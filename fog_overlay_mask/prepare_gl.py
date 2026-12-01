@@ -25,6 +25,7 @@ def load_name(va):
 for fragment, vertex, request, field in (
     (0x1401414d2,0x1401414df,0x140141528,0x8bc),
     (0x140148142,0x14014814f,0x140148198,0x904),
+    (0x140148262,0x14014826f,0x1401482b8,0x908),
 ):
     if image_bytes(fragment,3)!=b'\x4c\x8d\x05' or image_bytes(vertex,3)!=b'\x48\x8d\x15':
         continue
@@ -34,8 +35,14 @@ for fragment, vertex, request, field in (
         break
 else:
     raise ValueError('Could not verify the native grenade trajectory shader pair')
+if request==0x1401482b8:
+    assert struct.unpack_from('<I',exe,pe+8)[0]==0x6b0f18c3
+    assert struct.unpack_from('<I',exe,pe+24+56)[0]==0x14c6000
+    assert hashlib.sha256(exe).hexdigest()=='4b453c079e52102fd4598de86855b374d290059bd30b82a8e7f73168df518e40'
 assert image_bytes(request,1)==b'\xe8'
 store=image_bytes(request+5,8)
+if request==0x1401482b8 and store[:6]!=b'\x89\x86'+struct.pack('<I',field):
+    raise ValueError('1.14 grenade trajectory shader store mismatch')
 if b'\x89' not in store or struct.pack('<I',field) not in store:
     raise ValueError('Could not verify the grenade trajectory shader field')
 (root/'native-path-pair.json').write_text(json.dumps({'vertex':native_vertex,'fragment':native_fragment,'shaderField':f'GameRenderer+{field:#x}','requestCall':hex(request),'exeSHA256':hashlib.sha256(exe).hexdigest()},indent=2)+'\n')
