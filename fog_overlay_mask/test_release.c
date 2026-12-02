@@ -82,7 +82,7 @@ int main(void){
     memcpy(paths+0xe0f,bind,sizeof bind);
     call=paths+0xe4e;memcpy(call-sizeof args,args,sizeof args);
     call[0]=0xe8;rel=(int32_t)(draw-(call+5));memcpy(call+1,&rel,4);
-    ui[0x1ee]=0xe8;rel=(int32_t)(paths-(ui+0x1ee+5));memcpy(ui+0x1ee+1,&rel,4);
+    ui[0x1ee]=0xe8;rel=(int32_t)(paths-(ui+0x1ee + 5));memcpy(ui+0x1ee + 1,&rel,4);
     draw[0x7b]=0xe8;rel=(int32_t)(actual-(draw+0x7b+5));memcpy(draw+0x7b+1,&rel,4);
     missing_actual=true;
     assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0&&trajectory_hooks==0);
