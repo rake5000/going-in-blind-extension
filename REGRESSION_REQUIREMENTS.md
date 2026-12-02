@@ -22,4 +22,10 @@ Baseline: recovered local 0.9.4-dev (DK2 112/113), source commit 9c82f02216b59c8
 - Preserve the exact 1.13 shader pair verification and failure-before-hooks regression tests.
 - Keep the 112/113 initialization tests distinct from the 114 contract.
 
-Status: exact local source recovered; no 114 compatibility or test pass claimed.
+## 1.14 native contract
+- Audited exact 114 executable SHA-256 `4b453c079e52102fd4598de86855b374d290059bd30b82a8e7f73168df518e40` against recovered 113.
+- Texture offset 0x924, shader field 0x908, trajectory call RVA 0x159866, return RVA 0x15986b; exact argument bytes and target verified. Both draw wrappers retain the 113 calling contracts.
+- Native shader pair path.vert/downscaleUI.frag verified; shader setup occurs outside the path loop. Normalized roof, shader text, solid-scene, batch and vertex-array instruction streams match 113. Other audited differences are relocated data/member offsets, not changed render flow.
+- OpenGL regression now checks return-address AND texture discrimination, including wrong caller with correct texture.
+- Native audit passed: https://github.com/rake5000/dk2-symbol-checks/actions/runs/46867838920 . Compilation, real OpenGL tests and loader initialization still require validation.
+
