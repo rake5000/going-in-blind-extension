@@ -35,8 +35,9 @@ static void input(GLuint p,int inside,int seen,float alpha){
     lUniform1i(lGetUniformLocation(p,"ambient"),inside);lUniform1i(lGetUniformLocation(p,"seen"),seen);qUniform4f(lGetUniformLocation(p,"color"),.9f,.7f,.2f,alpha);
     unsigned char value=(unsigned char)(seen?255:0);glBindTexture(GL_TEXTURE_2D,fog);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,1,1,GL_RED,GL_UNSIGNED_BYTE,&value);
 }
+static uint64_t mock_draw_return;
 static void draw(bool indexed,int instances){
-    DK2ML_Regs r={0};uint64_t stack[6]={0};r.stack=stack;r.rcx=indexed;r.rdx=indexed?(uintptr_t)indices:0;r.r8=4;r.r9=5;stack[5]=(uint64_t)instances;
+    DK2ML_Regs r={0};uint64_t stack[6]={0};stack[0]=mock_draw_return;r.stack=stack;r.rcx=indexed;r.rdx=indexed?(uintptr_t)indices:0;r.r8=4;r.r9=5;stack[5]=(uint64_t)instances;
     if(recording){assert(draw_pre(&r,NULL)==DK2ML_CALL_ORIGINAL);}
     if(indexed){if(instances>1)qDrawElementsInstanced(GL_TRIANGLE_STRIP,4,GL_UNSIGNED_SHORT,indices,instances);else glDrawElements(GL_TRIANGLE_STRIP,4,GL_UNSIGNED_SHORT,indices);}
     else {if(instances>1)qDrawArraysInstanced(GL_TRIANGLE_STRIP,0,4,instances);else glDrawArrays(GL_TRIANGLE_STRIP,0,4);}
@@ -164,6 +165,25 @@ int main(int argc,char **argv){
     GLuint throw_program=program(throw_vertex,path_fragment);qUseProgram(throw_program);qUniform4f(lGetUniformLocation(throw_program,"lineColor"),.9f,.7f,.2f,1);glBindTexture(GL_TEXTURE_2D,grenade);glClear(GL_COLOR_BUFFER_BIT);fov_scope=1;draw(false,1);fov_scope=0;glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);
     for(int y=0;y<4;y++)for(int x=0;x<8;x++){float e=.9f*(1.f-mask[y*8+x]/255.f);if(srgb&&(live.format==0x8c43||live.format==0x8c41))e=e<=.0031308f?12.92f*e:1.055f*powf(e,1.f/2.4f)-.055f;assert(fabsf(output[(y*8+x)*4]-e*255.f)<3);}
     GLuint walking_texture;glGenTextures(1,&walking_texture);glBindTexture(GL_TEXTURE_2D,walking_texture);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,white);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);glClear(GL_COLOR_BUFFER_BIT);fov_scope=1;draw(false,1);fov_scope=0;glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);float walking=.9f;if(srgb&&(live.format==0x8c43||live.format==0x8c41))walking=1.055f*powf(walking,1.f/2.4f)-.055f;for(int i=0;i<32;i++)assert(fabsf(output[i*4]-walking*255.f)<3);
+    /* 113/114 use both the inlined native return address and texture identity.
+       Matching texture alone must not mask other draws in RenderSceneUI. */
+    inlined_paths=true;trajectory_return=0x12345678;
+    for(int matching=0;matching<2;matching++){
+        mock_draw_return=matching?trajectory_return:trajectory_return+1;
+        glBindTexture(GL_TEXTURE_2D,grenade);glClear(GL_COLOR_BUFFER_BIT);
+        fov_scope=1;draw(false,1);fov_scope=0;
+        glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);
+        for(int i=0;i<32;i++){
+            float e=.9f*(matching?1.f-mask[i]/255.f:1.f);
+            if(srgb&&(live.format==0x8c43||live.format==0x8c41))e=e<=.0031308f?12.92f*e:1.055f*powf(e,1.f/2.4f)-.055f;
+            assert(fabsf(output[i*4]-e*255.f)<3);
+        }
+    }
+    glBindTexture(GL_TEXTURE_2D,walking_texture);glClear(GL_COLOR_BUFFER_BIT);
+    fov_scope=1;draw(false,1);fov_scope=0;glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);
+    for(int i=0;i<32;i++)assert(fabsf(output[i*4]-walking*255.f)<3);
+    inlined_paths=false;mock_draw_return=0;trajectory_return=0;
+    puts("PASS inlined path discrimination: native caller AND texture required; unrelated draws remain unmasked");
     enable_setting.value=false;glBindTexture(GL_TEXTURE_2D,grenade);glClear(GL_COLOR_BUFFER_BIT);fov_scope=1;draw(false,1);fov_scope=0;glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);for(int i=0;i<32;i++)assert(fabsf(output[i*4]-walking*255.f)<3);
     qUseProgram(area_program);qUniform4f(lGetUniformLocation(area_program,"tint"),.9f,.1f,.1f,1);glClear(GL_COLOR_BUFFER_BIT);area_scope=1;draw(false,1);area_scope=0;glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);for(int i=0;i<32;i++)assert(fabsf(output[i*4]-walking*255.f)<3);
     assert(live.copies==copies_before_grenades);enable_setting.value=true;grenade_texture=0;qUseProgram(fov_program);
