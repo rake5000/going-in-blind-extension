@@ -4,14 +4,21 @@
 #include <assert.h>
 static unsigned options;
 static DK2ML_Option saved_option;
-static unsigned char renderer_code[0x14400]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x05};
+static unsigned char renderer_code[0x6c800]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x05};
 static uint32_t version=112;
 static unsigned draw_hooks;
-static bool bad_texture_offset;
+static bool bad_texture_offset,new_114,missing_actual;
+static unsigned trajectory_hooks;
 static const wchar_t *config_dir(void){return L"offline-release-config\\";}
 static uint32_t game_version(void){return version;}
 static void silent_log(const char *fmt,...){(void)fmt;}
 static void *resolve(const char *name){
+    if(new_114){
+        if(!strcmp(name,"GameRenderer::RenderPaths"))return renderer_code+0x326d0;
+        if(!strcmp(name,"Render::ActualDrawCall"))return missing_actual?NULL:renderer_code+0x6c5d0;
+        if(!strcmp(name,"Render::DrawVertexArray"))return renderer_code+0x6c690;
+        if(!strcmp(name,"GameRenderer::RenderSceneUI"))return renderer_code+0xec90;
+    }
     if(!strcmp(name,"Render::DrawVertexArray"))return renderer_code+0x100;
     if(version>=113&&(!strcmp(name,"Render::ActualDrawCall")||!strcmp(name,"GameRenderer::RenderPaths")))return NULL;
     return renderer_code;
@@ -22,7 +29,7 @@ static int32_t field(const char *type,const char *name){
     if(!strcmp(type,"sShaderProgram")&&!strcmp(name,"inModelMatrix"))return 0x10;
     return -1;
 }
-static DK2ML_Status create(void *p,DK2ML_PreFn pre,DK2ML_PostFn post,void *u){(void)p;(void)post;(void)u;if(pre==draw_pre)draw_hooks++;return DK2ML_OK;}
+static DK2ML_Status create(void *p,DK2ML_PreFn pre,DK2ML_PostFn post,void *u){(void)p;(void)post;(void)u;if(pre==draw_pre)draw_hooks++;if(pre==trajectory_pre)trajectory_hooks++;return DK2ML_OK;}
 static DK2ML_Status enable(void *p){(void)p;return DK2ML_OK;}
 static DK2ML_Status option(const DK2ML_Option *o){assert(o->type==DK2ML_OPTION_BOOL&&!strcmp(o->label,"Enable Going In Blind Extension"));saved_option=*o;options++;return DK2ML_OK;}
 int main(void){
@@ -62,6 +69,41 @@ int main(void){
     call[1]^=1;
     assert(DK2ML_PluginInit(&a,NULL)==0&&options==1&&draw_hooks==2&&!enable_setting.value);
     assert(trajectory_return==(uintptr_t)(call+5));
+    // Steam build 27084057: distinct paths and low-level draw functions.
+    options=draw_hooks=trajectory_hooks=0;new_114=true;
+    unsigned char *paths=renderer_code+0x326d0,*actual=renderer_code+0x6c5d0;
+    unsigned char *draw=renderer_code+0x6c690,*ui=renderer_code+0xec90;
+    const unsigned char pp[]={0x48,0x8b,0xc4,0x55,0x48,0x81,0xec,0x30,0x01,0x00,0x00};
+    const unsigned char ap[]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x30};
+    const unsigned char bind[]={0xba,0x28,0x09,0x00,0x00,0x49,0x0f,0x45,0xd4,0x45,0x33,0xc0,0x8b,0x14,0x2a,0xff,0x90,0x88,0x00,0x00,0x00};
+    assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0&&trajectory_hooks==0);
+    memcpy(paths,pp,sizeof pp);memcpy(actual,ap,sizeof ap);
+    memcpy(paths+0xc89,(const unsigned char[]){0x41,0xbc,0x24,0x09,0x00,0x00},6);
+    memcpy(paths+0xe0f,bind,sizeof bind);
+    call=paths+0xe4e;memcpy(call-sizeof args,args,sizeof args);
+    call[0]=0xe8;rel=(int32_t)(draw-(call+5));memcpy(call+1,&rel,4);
+    ui[0x1ee]=0xe8;rel=(int32_t)(paths-(ui+0x1ee+5));memcpy(ui+0x1ee+1,&rel,4);
+    draw[0x7b]=0xe8;rel=(int32_t)(actual-(draw+0x7b+5));memcpy(draw+0x7b+1,&rel,4);
+    missing_actual=true;
+    assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0&&trajectory_hooks==0);
+    missing_actual=false;paths[0xe0f]^=1;
+    assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0&&trajectory_hooks==0);
+    paths[0xe0f]^=1;draw[0x7c]^=1;
+    assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0&&trajectory_hooks==0);
+    draw[0x7c]^=1;ui[0x1ef]^=1;
+    assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0&&trajectory_hooks==0);
+    ui[0x1ef]^=1;
+    assert(DK2ML_PluginInit(&a,NULL)==0&&options==1&&draw_hooks==1&&trajectory_hooks==1);
+    assert(separate_guarded_paths&&!inlined_paths&&trajectory_return==(uintptr_t)(call+5));
+    DK2ML_Regs outer={0},inner={0};uint64_t stack[1]={trajectory_return},other[1]={trajectory_return+1};
+    outer.stack=stack;inner.stack=other;fov_scope=1;
+    assert(trajectory_pre(&outer,NULL)==DK2ML_CALL_ORIGINAL&&trajectory_caller);
+    assert(trajectory_pre(&inner,NULL)==DK2ML_CALL_ORIGINAL&&!trajectory_caller);
+    trajectory_post(&inner,NULL);assert(trajectory_caller);
+    trajectory_post(&outer,NULL);assert(!trajectory_caller);
+    fov_scope=0;trajectory_pre(&outer,NULL);assert(!trajectory_caller);trajectory_post(&outer,NULL);
+    puts("PASS 27084057 separated draw chain and nested caller-scope guard");
+    new_114=false;
     version=115;
     options=draw_hooks=0;
     assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0);
