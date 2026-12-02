@@ -26,6 +26,7 @@ for fragment, vertex, request, field in (
     (0x1401414d2,0x1401414df,0x140141528,0x8bc),
     (0x140148142,0x14014814f,0x140148198,0x904),
     (0x140148262,0x14014826f,0x1401482b8,0x908),
+    (0x140140132,0x14014013f,0x140140188,0x908),
 ):
     if image_bytes(fragment,3)!=b'\x4c\x8d\x05' or image_bytes(vertex,3)!=b'\x48\x8d\x15':
         continue
@@ -35,13 +36,18 @@ for fragment, vertex, request, field in (
         break
 else:
     raise ValueError('Could not verify the native grenade trajectory shader pair')
-if request==0x1401482b8:
-    assert struct.unpack_from('<I',exe,pe+8)[0]==0x6b0f18c3
-    assert struct.unpack_from('<I',exe,pe+24+56)[0]==0x14c6000
-    assert hashlib.sha256(exe).hexdigest()=='4b453c079e52102fd4598de86855b374d290059bd30b82a8e7f73168df518e40'
+if request in (0x1401482b8,0x140140188):
+    timestamp,image_size,sha,request_target=(
+        (0x6b0f18c3,0x14c6000,'4b453c079e52102fd4598de86855b374d290059bd30b82a8e7f73168df518e40',0x1401bda60)
+        if request==0x1401482b8 else
+        (0x6b0fe9fc,0x14a5000,'9847f612b2ccd97f98a0d8dcddfdbae53e23bc24ad6531db8c5e56b8b0a93b90',0x1401b21b0))
+    assert struct.unpack_from('<I',exe,pe+8)[0]==timestamp
+    assert struct.unpack_from('<I',exe,pe+24+56)[0]==image_size
+    assert hashlib.sha256(exe).hexdigest()==sha
+    assert request+5+struct.unpack('<i',image_bytes(request+1,4))[0]==request_target
 assert image_bytes(request,1)==b'\xe8'
 store=image_bytes(request+5,8)
-if request==0x1401482b8 and store[:6]!=b'\x89\x86'+struct.pack('<I',field):
+if request in (0x1401482b8,0x140140188) and store[:6]!=b'\x89\x86'+struct.pack('<I',field):
     raise ValueError('1.14 grenade trajectory shader store mismatch')
 if b'\x89' not in store or struct.pack('<I',field) not in store:
     raise ValueError('Could not verify the grenade trajectory shader field')
