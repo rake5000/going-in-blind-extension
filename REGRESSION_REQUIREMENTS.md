@@ -29,3 +29,9 @@ Baseline: recovered local 0.9.4-dev (DK2 112/113), source commit 9c82f02216b59c8
 - OpenGL regression now checks return-address AND texture discrimination, including wrong caller with correct texture.
 - Native audit passed: https://github.com/rake5000/dk2-symbol-checks/actions/runs/46867838920 . Compilation, real OpenGL tests and loader initialization still require validation.
 
+
+## Steam build 27084057 (2026-12-02)
+- Exact EXE/PDB hashes: 9847f612b2ccd97f98a0d8dcddfdbae53e23bc24ad6531db8c5e56b8b0a93b90 / 43a2b965f8852c77de8f6f5ec9b77f266b67c766eca6397088ab9ed2bc4d5cfd. PE timestamp 0x6b0fe9fc, image 0x14a5000, CodeView GUID 89e376e1-be6c-42a1-8b2c-e94e867605b2 age 1. PDB identity independently matched the PE. Nine game shader hashes unchanged.
+- Restored RenderPaths and ActualDrawCall; RenderSceneUI calls RenderPaths and the exact trajectory site in RenderPaths calls DrawVertexArray, which calls ActualDrawCall. Retain the lower-level draw interception for all render submissions, with a TLS caller guard across the vertex-array wrapper for grenade trajectory alone.
+- PDB: grenade texture 0x924, Texture.id 0, shader inModelMatrix 0x10. Native shader pair path.vert/downscaleUI.frag stored at 0x908. TextureManagerImpl vtable slot 0x28 Get and slot 0x88 Bind checked. Roof and shader-text entry arguments verified.
+- Exact new-build caller, texture and nested scope guards implemented; original 112/113/initial-114 paths retained. Pending independent Windows build/init and local graphics tests. No installation permitted until all gates pass.
