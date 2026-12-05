@@ -21,6 +21,7 @@ int main(void){
     The latter tests insertion only, not the native shader's GL behavior. */
  char sus[65536]="#version 140\nout vec4 outFragColor0;\nvoid main(){outFragColor0=vec4(1.0);}\n",original[65536];
  FILE *actual=fopen("fixtures/0-suspicion_zones.frag","rb");
+ bool real_shader=actual!=NULL;
  if(actual){size_t n=fread(sus,1,sizeof sus-1,actual);fclose(actual);sus[n]=0;}
  else puts("NOTE suspicion shader asset absent: synthetic patch test only; real shader validation required");
  size_t sn=strlen(sus);memcpy(original,sus,sn+1);
@@ -30,7 +31,7 @@ int main(void){
  int sz=patch_source(sus,sn,sizeof sus,5);
  assert(sz>(int)sn&&strstr(sus,"RAKE_LIVE_SUSPICION_V1")&&strstr(sus,"rakeWallMask")&&strstr(sus,"rakeLiveEnabled")&&strstr(sus,"outFragColor0.a *="));
  assert(patch_source(sus,sz,sizeof sus,5)==sz);
- if(actual){FILE *out=fopen("fixtures/patched-0-suspicion_zones.frag","wb");assert(out);assert(fwrite(sus,1,(size_t)sz,out)==(size_t)sz);fclose(out);}
+ if(real_shader){FILE *out=fopen("fixtures/patched-0-suspicion_zones.frag","wb");assert(out);assert(fwrite(sus,1,(size_t)sz,out)==(size_t)sz);fclose(out);}
  puts("PASS suspicion zone shader selection, mask, capacity and idempotency");
  assert(patch_kind("data/shaders/area_highlight.frag")==2);assert(patch_kind("data/shaders/fov_mask.vert")==-1);assert(patch_kind("data/shaders/path.vert")==-1);assert(patch_kind("data/shaders/unified.frag")==3);
  char bad[128]="void main(){}";assert(patch_source(bad,strlen(bad),sizeof bad,1)<0);puts("PASS area shader masked; path and FOV vertex shaders unchanged");return 0;

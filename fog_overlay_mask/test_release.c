@@ -101,7 +101,7 @@ int main(void){
     memcpy(sus,sp,sizeof sp);
     ui[0x13a]=0xe8;rel=(int32_t)(sus-(ui+0x13a+5));memcpy(ui+0x13b,&rel,4);
     sus[0x419]=0xe8;rel=(int32_t)(client-(sus+0x419+5));memcpy(sus+0x41a,&rel,4);
-    client[0x16e]=0xe8;rel=(int32_t)(actual-(client+0x16e+5));memcpy(client+0x16f,&rel,4);
+    client[0x16e]=0xe8;rel=(int32_t)(actual-(client+0x16e + 5));memcpy(client+0x16f,&rel,4);
     sus[0x41a]^=1;
     assert(DK2ML_PluginInit(&a,NULL)==0&&!suspicion_supported&&suspicion_hooks==0);
     options=draw_hooks=trajectory_hooks=0;sus[0x41a]^=1;

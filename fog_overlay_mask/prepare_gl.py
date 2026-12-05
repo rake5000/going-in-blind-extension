@@ -78,3 +78,18 @@ path_frag=expand((root/'fixtures/patched-0-downscaleUI.frag').read_text())
 area=expand((root/'fixtures/patched-0-area_highlight.frag').read_text())
 (out/'area-ellipse.frag').write_text(area.replace('#version 140','#version 140'+precision+'\n#define VERTEX_OUTPUT_POSITION\n#define HIGHLIGHT_ELLIPSE\n',1))
 (root/'live-fixture-sources.json').write_text(json.dumps(records,indent=2)+'\n')
+
+# Exact uploaded suspicion fragment; pair it with the native unified vertex.
+# Exercise both FOG_OF_WAR variants and keep all existing fixture modes.
+sus=root/'fixtures/patched-0-suspicion_zones.frag'
+for variant in ('plain','fog'):
+ for stage in ('vert','frag'):
+  (out/f'suspicion-{variant}.{stage}').unlink(missing_ok=True)
+if sus.exists():
+ for variant in ('plain','fog'):
+  flags=precision+'\n#define VERTEX_OUTPUT_POSITION\n'
+  if variant=='fog': flags+='\n#define FOG_OF_WAR\n'
+  for stage,source in (('vert',game/'data/shaders/unified.vert'),('frag',sus)):
+   text=expand(source.read_text())
+   (out/f'suspicion-{variant}.{stage}').write_text(text.replace('#version 140','#version 140'+flags,1))
+ (root/'live-fixture-sources.json').write_text(json.dumps(records,indent=2)+'\n')

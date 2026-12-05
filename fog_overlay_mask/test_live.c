@@ -116,6 +116,15 @@ int main(int argc,char **argv){
     for(int i=0;i<4;i++){char name[200];snprintf(name,sizeof name,"gl-fixtures/%s",more[i]);FILE *f=fopen(name,"rb");assert(f);size_t n=fread(buffers[i],1,65535,f);buffers[i][n]=0;fclose(f);}
     program(path_vertex,path_fragment);program(area_vertex,area_fragment);FILE *ellipse=fopen("gl-fixtures/area-ellipse.frag","rb");assert(ellipse);size_t en=fread(area_fragment,1,65535,ellipse);area_fragment[en]=0;fclose(ellipse);program(area_vertex,area_fragment);
     puts("PASS actual grenade path and circular/elliptical area shader pairs compile and link without vertex modifications");
+    const char *sus_variants[]={"plain","fog"};
+    for(int i=0;i<2;i++){
+        char name[200],sv[65536],sf[65536];snprintf(name,sizeof name,"gl-fixtures/suspicion-%s.vert",sus_variants[i]);FILE *vf=fopen(name,"rb");
+        if(!vf){puts("NOTE native suspicion shader fixture unavailable");break;}
+        size_t vn=fread(sv,1,sizeof sv-1,vf);sv[vn]=0;fclose(vf);
+        snprintf(name,sizeof name,"gl-fixtures/suspicion-%s.frag",sus_variants[i]);FILE *ff=fopen(name,"rb");assert(ff);
+        size_t fn=fread(sf,1,sizeof sf-1,ff);sf[fn]=0;fclose(ff);
+        program(sv,sf);printf("PASS actual suspicion shader pair (%s) compiles and links\n",sus_variants[i]);
+    }
     const char *vertex="#version 140\n#extension GL_ARB_compatibility : enable\nout vec4 pxMapTexCoords;void main(){gl_Position=gl_Vertex;pxMapTexCoords=vec4(.5);}";
     const char *fragment="#version 140\n#define FOG_OF_WAR\n#define LIGHTING_ENABLED\nuniform int ambient;uniform int seen;uniform vec4 color;uniform sampler2D inTex5;in vec4 pxMapTexCoords;out vec4 outFragColor0;\n#define inAmbientColorIdx ambient\nvec4 doFogOfWar(vec4 c,sampler2D t,vec4 uv,vec3 fog){return vec4(mix(fog,c.rgb,float(seen)),c.a);}\nvoid main(){vec4 diffuseColor=color;if(color.a<0.0)discard;vec4 fogged_color;if(inAmbientColorIdx == 0){fogged_color=doFogOfWar(diffuseColor,inTex5,pxMapTexCoords,vec3(.5));}else{fogged_color = doFogOfWar(diffuseColor, inTex5, pxMapTexCoords, vec3(0.0, 0.0, 0.0));}diffuseColor=fogged_color;outFragColor0 = diffuseColor;}";
     GLuint plain=program(vertex,fragment);char patched[65536];strcpy(patched,fragment);assert(patch_source(patched,strlen(patched),sizeof patched,3)>0);GLuint p=program(vertex,patched);
@@ -158,6 +167,27 @@ int main(int argc,char **argv){
         qUniform4f(lGetUniformLocation(area_program,"tint"),colours[colour][0],colours[colour][1],colours[colour][2],1);glClear(GL_COLOR_BUFFER_BIT);DK2ML_Regs a={0};areas_pre(&a,NULL);draw(false,1);areas_post(&a,NULL);glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);
         for(int y=0;y<4;y++)for(int x=0;x<8;x++)for(int c=0;c<3;c++){float e=colours[colour][c]*(1.f-mask[y*8+x]/255.f);if(srgb&&(live.format==0x8c43||live.format==0x8c41))e=e<=.0031308f?12.92f*e:1.055f*powf(e,1.f/2.4f)-.055f;assert(fabsf(output[(y*8+x)*4+c]-e*255.f)<3);}
     }
+    /* Suspicion draws must consume the mask only in the dedicated scope and
+       only while enabled. Use the same pixel oracle as area/FOV tests. */
+    char sus_source[8192]="#version 140\nout vec4 outFragColor0;void main(){outFragColor0=vec4(1,1,1,1);}";
+    assert(patch_source(sus_source,strlen(sus_source),sizeof sus_source,5)>0);
+    GLuint sus_program=program(vertex,sus_source);qUseProgram(sus_program);
+    for(int active_scope=0;active_scope<2;active_scope++){
+        for(int enabled=0;enabled<2;enabled++){
+            enable_setting.value=enabled!=0;glClear(GL_COLOR_BUFFER_BIT);DK2ML_Regs s={0};
+            if(active_scope)suspicion_pre(&s,NULL);
+            draw(false,1);
+            if(active_scope)suspicion_post(&s,NULL);
+            assert(!suspicion_scope);glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);
+            for(int i=0;i<32;i++){
+                float e=active_scope&&enabled?1.f-mask[i]/255.f:1.f;
+                if(srgb&&(live.format==0x8c43||live.format==0x8c41))e=e<=.0031308f?12.92f*e:1.055f*powf(e,1.f/2.4f)-.055f;
+                assert(fabsf(output[i*4]-e*255.f)<3);
+            }
+        }
+    }
+    enable_setting.value=true;
+    puts("PASS suspicion zone GPU masking, scope isolation and disabled rendering");
     /* Same shared path program: texture identity selects throws, not walking. */
     lActiveTexture(0x84c0);GLuint grenade;glGenTextures(1,&grenade);glBindTexture(GL_TEXTURE_2D,grenade);unsigned char white[4]={255,255,255,255};glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,white);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);grenade_texture=grenade;
     unsigned char fake_renderer[0x8dc]={0};void *fake_table[6]={0};fake_table[5]=(void*)mock_texture_get;void **fake_device=fake_table;render_device=&fake_device;grenade_texture_offset=0x8d8;unsigned fake_handle=123;memcpy(fake_renderer+0x8d8,&fake_handle,4);mock_grenade_id=grenade;DK2ML_Regs paths={0};paths.rcx=(uintptr_t)fake_renderer;grenade_texture=0;paths_pre(&paths,NULL);assert(grenade_texture==grenade&&fov_scope==1);paths_post(&paths,NULL);assert(!grenade_texture&&!fov_scope);grenade_texture=grenade;
