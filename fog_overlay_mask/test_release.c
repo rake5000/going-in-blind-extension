@@ -140,8 +140,8 @@ int main(void){
     blend_code[0x78b]^=1;assert(!batch_suspicion_contract(renderer_code,batch_code,blend_code,draw));blend_code[0x78b]^=1;
     batch_code[0x47d]^=1;assert(!batch_suspicion_contract(renderer_code,batch_code,blend_code,draw));batch_code[0x47d]^=1;
     batch_suspicion_return=(uintptr_t)(batch_code+0x481);batch_suspicion_supported=true;enable_setting.value=true;
-    strcpy(trace_shader_records[3].vertex,"data/shaders/unified.vert");strcpy(trace_shader_records[3].fragment,"data/shaders/unified.frag");trace_shader_records[3].flags=0x1400000ull;
-    assert(trace_batch_shader_matches(3)&&!trace_batch_shader_matches(4)&&!trace_batch_shader_matches(65535));
+    strcpy(batch_shader_records[3].vertex,"data/shaders/unified.vert");strcpy(batch_shader_records[3].fragment,"data/shaders/unified.frag");batch_shader_records[3].flags=0x1400000ull;
+    assert(batch_shader_matches(3)&&!batch_shader_matches(4)&&!batch_shader_matches(65535));
     uint16_t material[8]={0};material[4]=3;
     DK2ML_Regs batch_outer={0},batch_inner={0},vertex_draw={0},vertex_nested={0};
     uint64_t ret[]={batch_suspicion_return},wrong[]={batch_suspicion_return+1};
@@ -150,7 +150,7 @@ int main(void){
     trajectory_pre(&vertex_draw,NULL);assert(batch_suspicion_caller);
     trajectory_pre(&vertex_nested,NULL);assert(!batch_suspicion_caller);trajectory_post(&vertex_nested,NULL);assert(batch_suspicion_caller);
     trajectory_post(&vertex_draw,NULL);assert(!batch_suspicion_caller);
-    trace_shader_records[3].flags^=1;trajectory_pre(&vertex_draw,NULL);assert(!batch_suspicion_caller);trajectory_post(&vertex_draw,NULL);trace_shader_records[3].flags^=1;
+    batch_shader_records[3].flags^=1;trajectory_pre(&vertex_draw,NULL);assert(!batch_suspicion_caller);trajectory_post(&vertex_draw,NULL);batch_shader_records[3].flags^=1;
     batch_inner.rdx=0;batch_pre(&batch_inner,NULL);assert(!batch_blend_scope);trajectory_pre(&vertex_draw,NULL);assert(!batch_suspicion_caller);trajectory_post(&vertex_draw,NULL);batch_post(&batch_inner,NULL);assert(batch_blend_scope);
     enable_setting.value=false;trajectory_pre(&vertex_draw,NULL);assert(!batch_suspicion_caller);trajectory_post(&vertex_draw,NULL);
     batch_post(&batch_outer,NULL);assert(!batch_blend_scope);blend_scope=0;batch_suspicion_supported=false;

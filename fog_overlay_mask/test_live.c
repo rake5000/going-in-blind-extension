@@ -2,6 +2,7 @@
    The window stays hidden; this test never opens or controls the game. */
 #define FOG_MASK_TEST 1
 #include "fog_mask.c"
+#include "wall_probe.h"
 #include <assert.h>
 #include <math.h>
 #define Q_PROC(ret,name,args) static ret (APIENTRY *q##name) args
