@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.7-dev","Rake5000","",114);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.8-dev","Rake5000","",114);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -20,6 +20,8 @@ static bool inlined_paths,separate_guarded_paths,suspicion_supported;
 static _Thread_local bool trajectory_caller;
 static uintptr_t trajectory_return;
 static unsigned patched[6],reports;
+static _Thread_local unsigned suspicion_entries,suspicion_draws,suspicion_ready_reports,suspicion_early_reports;
+static _Thread_local bool suspicion_empty_reported;
 static GLenum reported_errors[4];
 static int last_failure;
 static int perf_ui=-1;
@@ -56,8 +58,41 @@ static int paths_pre(DK2ML_Regs *r,void *u){
 static void paths_post(DK2ML_Regs *r,void *u){(void)u;fov_scope=(unsigned)r->scratch[0];grenade_texture=(GLuint)r->scratch[1];}
 static int areas_pre(DK2ML_Regs *r,void *u){(void)u;r->scratch[0]=area_scope;area_scope++;return DK2ML_CALL_ORIGINAL;}
 static void areas_post(DK2ML_Regs *r,void *u){(void)u;area_scope=(unsigned)r->scratch[0];}
-static int suspicion_pre(DK2ML_Regs *r,void *u){(void)u;r->scratch[0]=suspicion_scope;suspicion_scope++;return DK2ML_CALL_ORIGINAL;}
-static void suspicion_post(DK2ML_Regs *r,void *u){(void)u;suspicion_scope=(unsigned)r->scratch[0];}
+/* Temporary bounded diagnostics: no GPU image readback or changes to rendering. */
+static int suspicion_pre(DK2ML_Regs *r,void *u){
+    (void)u;r->scratch[0]=suspicion_scope;r->scratch[1]=suspicion_draws;suspicion_scope++;
+    if(suspicion_entries++==0&&api)api->Log("GIB suspicion DIAG: renderer entered enabled=%d mask-ready=%d",enable_setting.value,live.ready);
+    return DK2ML_CALL_ORIGINAL;
+}
+static void suspicion_post(DK2ML_Regs *r,void *u){
+    (void)u;
+    if(api&&!suspicion_empty_reported&&live.ready&&enable_setting.value&&suspicion_draws==(unsigned)r->scratch[1]){
+        suspicion_empty_reported=true;
+        api->Log("GIB suspicion DIAG: renderer returned without intercepted draw; may be empty zone list");
+    }
+    suspicion_scope=(unsigned)r->scratch[0];
+}
+static void suspicion_diagnostic(const LiveConsumer *consumer){
+    suspicion_draws++;
+    if(!api)return;
+    unsigned *count=live.ready?&suspicion_ready_reports:&suspicion_early_reports;
+    if(*count>=(live.ready?6u:2u))return;
+    if(!live.loaded){if((*count)++==0)api->Log("GIB suspicion DIAG: draw intercepted but GL not loaded");return;}
+    (*count)++;
+    GLint program=0,fb=0,view[4]={0},src=0,dst=0,eq=0,srca=0,dsta=0,eqa=0,flag=-1,sampler=-1,flag_value=-1,sampler_value=-1;
+    glGetIntegerv(0x8b8d,&program);glGetIntegerv(L_DRAW_BINDING,&fb);glGetIntegerv(GL_VIEWPORT,view);
+    glGetIntegerv(0x80c9,&src);glGetIntegerv(0x80c8,&dst);glGetIntegerv(0x8009,&eq);
+    glGetIntegerv(0x80cb,&srca);glGetIntegerv(0x80ca,&dsta);glGetIntegerv(0x883d,&eqa);
+    if(program){
+        flag=lGetUniformLocation((GLuint)program,"rakeLiveEnabled");sampler=lGetUniformLocation((GLuint)program,"rakeLiveMask");
+        if(flag>=0)lGetUniformiv((GLuint)program,flag,&flag_value);
+        if(sampler>=0)lGetUniformiv((GLuint)program,sampler,&sampler_value);
+    }
+    api->Log("GIB suspicion DIAG: draw=%u enabled=%d ready=%d consumer=%d program=%d flag-loc=%d flag=%d sampler-loc=%d sampler=%d fb=%d view=%d,%d,%d,%d expected=%d,%d,%d,%d mask=%u wall=%d blend=%d RGB=%x/%x/%x alpha=%x/%x/%x",
+        suspicion_draws,enable_setting.value,live.ready,consumer->changed,program,flag,flag_value,sampler,sampler_value,fb,
+        view[0],view[1],view[2],view[3],live.view[0],live.view[1],live.view[2],live.view[3],live_primary_mask?live_primary_mask:live.mask,live_wall_ready,
+        (int)glIsEnabled(GL_BLEND),(unsigned)src,(unsigned)dst,(unsigned)eq,(unsigned)srca,(unsigned)dsta,(unsigned)eqa);
+}
 static bool grenade_path_selected(void){
     if(!fov_scope||!grenade_texture||!live.loaded)return false;
     GLint active,texture;glGetIntegerv(0x84e0,&active);lActiveTexture(0x84c0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);lActiveTexture((GLenum)active);
@@ -78,6 +113,7 @@ static int draw_pre(DK2ML_Regs *r,void *u){
     LONGLONG cpu=perf_cpu_begin();unsigned i=call_depth++;r->scratch[0]=i+1;memset(&calls[i],0,sizeof calls[i]);
     if(live.phase)live_draw_before(&calls[i].record);
     if(fov_scope||area_scope||suspicion_scope)live_consumer_before(&calls[i].consumer,enable_setting.value);
+    if(suspicion_scope)suspicion_diagnostic(&calls[i].consumer);
     bool standard=calls[i].consumer.changed;
     bool path_draw=separate_guarded_paths?trajectory_caller:(!inlined_paths||(r->stack&&(uintptr_t)r->stack[0]==trajectory_return));
     if(fov_scope&&path_draw&&!standard&&enable_setting.value&&grenade_path_selected())live_sample_before(&calls[i].consumer,true,"rakeLiveTrajectory");
@@ -226,5 +262,5 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
         suspicion_supported=false;
         api->Log("GIB suspicion zone masking unavailable: visual hook failed; vanilla zones retained.");
     }
-    api->Log("Ready 0.9.7-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported?"enabled":"unsupported");return 0;
+    api->Log("Ready 0.9.8-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported?"enabled":"unsupported");return 0;
 }
