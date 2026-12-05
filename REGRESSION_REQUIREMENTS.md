@@ -45,3 +45,6 @@ Exact native suspicion shader supplied by user, SHA-256 `d25f3117e06521cf489a3f4
 
 ## 0.9.8-dev runtime diagnostic
 User's 0.9.7-dev log confirms all five native checks, actual suspicion shader source patch and ready roof-direct mask at 3840x2161/MSAA4. In-game suspicion zones nevertheless remain visible in concealed areas. Bounded render-scope and draw diagnostics now report actual shader uniform values, framebuffer/viewport match, mask binding decision and native blend factors. No masking algorithm or other feature changed. Build and validate locally only; capture dk2ml.log after reproducing on the same mission before selecting a rendering fix. Remove temporary diagnostics after root cause is confirmed.
+
+## 0.9.9-dev manual diagnostic only
+Capture same-frame before/after native suspicion renderer images with Ctrl+Alt+F10. Ctrl+Alt+F9 toggles a nonpersistent diagnostic bypass of the visual-only renderer while the extension is enabled; never ship this bypass. The master disabled setting clears the bypass and preserves vanilla. No normal frame readbacks. Previous capture shows a valid mask with red output in fully concealed areas; determine whether the red output is produced by RenderSuspiciousAreas or another pass before changing rendering behavior.

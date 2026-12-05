@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.8-dev","Rake5000","",114);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.9-dev","Rake5000","",114);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -29,7 +29,7 @@ static _Thread_local struct {LiveDraw record;LiveConsumer consumer;} calls[32];
 static _Thread_local unsigned call_depth;
 #include "wall_roofs.h"
 #include "wall_probe.h"
-static void changed(void){wall_reset();live_locations_reset();live.valid=live.ready=false;if(!live.phase)live.broken=false;live.failure=0;last_failure=0;reports=0;wall_probe.requested=wall_probe.down=false;}
+static void changed(void){wall_reset();live_locations_reset();live.valid=live.ready=false;if(!live.phase)live.broken=false;live.failure=0;last_failure=0;reports=0;wall_probe.requested=wall_probe.down=wall_probe.skip_down=wall_probe.skip_suspicion=false;wall_probe_free_suspicion();}
 static int source_pre(DK2ML_Regs *r,void *u){(void)u;r->scratch[0]=r->rcx;r->scratch[1]=r->r9;return DK2ML_CALL_ORIGINAL;}
 static void source_post(DK2ML_Regs *r,void *u){
     (void)u;int kind=patch_kind((const char*)(uintptr_t)r->scratch[0]);if(kind<0||(int)r->rax<=0||(kind==5&&!suspicion_supported))return;
@@ -61,7 +61,9 @@ static void areas_post(DK2ML_Regs *r,void *u){(void)u;area_scope=(unsigned)r->sc
 /* Temporary bounded diagnostics: no GPU image readback or changes to rendering. */
 static int suspicion_pre(DK2ML_Regs *r,void *u){
     (void)u;r->scratch[0]=suspicion_scope;r->scratch[1]=suspicion_draws;suspicion_scope++;
+    if(suspicion_scope==1)wall_probe_suspicion_capture(false);
     if(suspicion_entries++==0&&api)api->Log("GIB suspicion DIAG: renderer entered enabled=%d mask-ready=%d",enable_setting.value,live.ready);
+    if(enable_setting.value&&wall_probe.skip_suspicion)return DK2ML_SKIP_ORIGINAL;
     return DK2ML_CALL_ORIGINAL;
 }
 static void suspicion_post(DK2ML_Regs *r,void *u){
@@ -70,6 +72,7 @@ static void suspicion_post(DK2ML_Regs *r,void *u){
         suspicion_empty_reported=true;
         api->Log("GIB suspicion DIAG: renderer returned without intercepted draw; may be empty zone list");
     }
+    if(suspicion_scope==1)wall_probe_suspicion_capture(true);
     suspicion_scope=(unsigned)r->scratch[0];
 }
 static void suspicion_diagnostic(const LiveConsumer *consumer){
@@ -140,7 +143,7 @@ static int ui_pre(DK2ML_Regs *r,void *u){
     perf_ui=perf_begin(P_UI);
     return DK2ML_CALL_ORIGINAL;
 }
-static void ui_post(DK2ML_Regs *r,void *u){if(inlined_paths)paths_post(r,u);perf_end(perf_ui);perf_ui=-1;perf_submit();if(wall_probe.requested){wall_probe.requested=false;if(!wall_probe_save(api->GetGameDir()))api->Log("Wall coverage export unavailable or incomplete");}}
+static void ui_post(DK2ML_Regs *r,void *u){if(inlined_paths)paths_post(r,u);perf_end(perf_ui);perf_ui=-1;perf_submit();if(wall_probe.requested){wall_probe.requested=false;if(!wall_probe_save(api->GetGameDir()))api->Log("Wall coverage export unavailable or incomplete");wall_probe_free_suspicion();}}
 static bool hook(const char *name,DK2ML_PreFn pre,DK2ML_PostFn post){
     void *p=api->ResolveSymbol(name);
     if(p&&api->CreateSafeHook(p,pre,post,NULL)==DK2ML_OK&&api->EnableHook(p)==DK2ML_OK)return true;
@@ -262,5 +265,5 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
         suspicion_supported=false;
         api->Log("GIB suspicion zone masking unavailable: visual hook failed; vanilla zones retained.");
     }
-    api->Log("Ready 0.9.8-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported?"enabled":"unsupported");return 0;
+    api->Log("Ready 0.9.9-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported?"enabled":"unsupported");return 0;
 }
