@@ -57,3 +57,6 @@ Selected concealed red pixel becomes red during the scene blend/effects stage (d
 
 ## 0.9.13-dev release cleanup
 User confirmed all seven in-game regression checks for 0.9.12-dev (concealed/revealed suspicion zones, disabled vanilla rendering, FOV, grenade areas, throw trajectories, other overlays). Retain both guarded consumers and the exact native batch shader selector; remove RenderGame trace hook, single-pixel readbacks, shader-source logging, runtime framebuffer export and diagnostic hotkeys. Wall export remains offline test-only. Early resolve is reused by UI via live.ready, and existing consumer restoration resets flags and texture/sampler bindings. The cleanup candidate requires local build, OpenGL regression tests, loader initialization and a final in-game smoke test; do not claim those tests ran until verified.
+
+## 0.9.13 release
+User confirmed the cleaned 0.9.13-dev candidate works in game after local installation. Promote that exact implementation to 0.9.13; only the native manifest version, startup version string and this release record change. Build and validate the release DLL locally before Workshop publication. No CI builds or external build artifacts are required.
