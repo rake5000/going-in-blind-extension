@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.10-dev","Rake5000","",114);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.11-dev","Rake5000","",114);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -102,11 +102,12 @@ static bool grenade_path_selected(void){
 // RenderPaths caller at the vertex-array wrapper; consume it at ActualDrawCall,
 // where the native draw state is finalized. Restore the scope on every return.
 static int trajectory_pre(DK2ML_Regs *r,void *u){
-    (void)u;r->scratch[0]=trajectory_caller;
+    (void)u;r->scratch[0]=trajectory_caller;r->scratch[1]=trace_vertex_return;
+    trace_vertex_return=r->stack?(uintptr_t)r->stack[0]:0;
     trajectory_caller=fov_scope&&r->stack&&(uintptr_t)r->stack[0]==trajectory_return;
     return DK2ML_CALL_ORIGINAL;
 }
-static void trajectory_post(DK2ML_Regs *r,void *u){(void)u;trajectory_caller=r->scratch[0]!=0;}
+static void trajectory_post(DK2ML_Regs *r,void *u){(void)u;trajectory_caller=r->scratch[0]!=0;trace_vertex_return=(uintptr_t)r->scratch[1];}
 static int draw_pre(DK2ML_Regs *r,void *u){
     (void)u;r->scratch[0]=0;suspicion_trace_draw_pre(r);if(wall_replay)return DK2ML_CALL_ORIGINAL;if(!live.phase&&!fov_scope&&!area_scope&&!suspicion_scope)return DK2ML_CALL_ORIGINAL;
     if(call_depth>=32){live.valid=false;return DK2ML_CALL_ORIGINAL;}
@@ -268,6 +269,20 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
         if(game&&unified&&(uintptr_t)game-(uintptr_t)unified==0x79d0&&hook("GameRenderer::RenderGame",suspicion_trace_game_pre,suspicion_trace_game_post))
             api->Log("GIB PIXEL diagnostic ready: hover red region and press Ctrl+Alt+F9");
         else api->Log("GIB PIXEL diagnostic unavailable: RenderGame contract not matched");
+        const unsigned char *vol=api->ResolveSymbol("GameRenderer::RenderVolumetricHumanFOV");
+        const unsigned char *request=api->ResolveSymbol("CShaderManager::RequestShader");
+        const unsigned char rp[]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x57};
+        const unsigned char table_code[]={0x48,0x8b,0x05,0x24,0x3a,0xef,0x00,0x85,0xd2,0x78,0x15,0x3b,0x90,0x48,0x00,0x02,0x00,0x7d,0x0d,0x48,0x8b,0x80,0x40,0x00,0x02,0x00,0x48,0x8d,0x14,0xd0,0xeb,0x07,0x48,0x8b,0x90,0x40,0x00,0x02,0x00,0x48,0x8b,0x1a,0x8b,0x0b};
+        trace_manager_global=NULL;memset(trace_shader_records,0,sizeof trace_shader_records);
+        if(unified&&vol&&request&&(uintptr_t)vol-(uintptr_t)unified==0x9f90&&
+           (uintptr_t)request-(uintptr_t)unified==0x74e30&&!memcmp(request,rp,sizeof rp)&&
+           !memcmp(vol+0x4d,table_code,sizeof table_code)){
+            int32_t rel;memcpy(&rel,vol+0x50,sizeof rel);trace_manager_global=vol+0x54+rel;
+            if(hook("CShaderManager::RequestShader",trace_shader_request_pre,trace_shader_request_post))
+                api->Log("GIB PIXEL native shader attribution ready");
+            else trace_manager_global=NULL;
+        }
+        if(!trace_manager_global)api->Log("GIB PIXEL native shader attribution unavailable; driver source fallback only");
     }
-    api->Log("Ready 0.9.10-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported?"enabled":"unsupported");return 0;
+    api->Log("Ready 0.9.11-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported?"enabled":"unsupported");return 0;
 }

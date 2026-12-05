@@ -27,6 +27,71 @@ static bool wall_probe_save(const wchar_t *game_dir){
     free(mask);free(scene);api->Log("Wall coverage probe %s in %ls",ok?"saved":"partially saved",folder);return ok;
 }
 
+/* Shader attribution is diagnostic-only. Record native shader handles and paths
+   at RequestShader, then resolve the actual OpenGL program on a traced draw.
+   Table layout and program ID are verified against 114-B before enabling it.
+   No shader replacement or graphics state changes. */
+static _Thread_local uintptr_t trace_vertex_return;
+static const unsigned char *trace_manager_global;
+static struct {char vertex[160],fragment[160];uint64_t flags;} trace_shader_records[4096];
+static bool trace_read(const void *src,void *dst,size_t bytes){
+    SIZE_T read=0;return src&&ReadProcessMemory(GetCurrentProcess(),src,dst,bytes,&read)&&read==bytes;
+}
+static int trace_shader_request_pre(DK2ML_Regs *r,void *u){
+    (void)u;r->scratch[0]=r->rcx;r->scratch[1]=r->rdx;r->scratch[2]=r->r8;r->scratch[3]=0;
+    (void)trace_read((const void*)(uintptr_t)r->r9,&r->scratch[3],sizeof r->scratch[3]);
+    return DK2ML_CALL_ORIGINAL;
+}
+static void trace_shader_request_post(DK2ML_Regs *r,void *u){
+    (void)u;uintptr_t manager=0;
+    if(!trace_manager_global||!trace_read(trace_manager_global,&manager,sizeof manager)||manager!=r->scratch[0])return;
+    uint32_t handle=(uint32_t)r->rax;
+    if(handle>=sizeof trace_shader_records/sizeof trace_shader_records[0])return;
+    const char *vert=(const char*)(uintptr_t)r->scratch[1],*frag=(const char*)(uintptr_t)r->scratch[2];
+    snprintf(trace_shader_records[handle].vertex,sizeof trace_shader_records[handle].vertex,"%.159s",vert?vert:"");
+    snprintf(trace_shader_records[handle].fragment,sizeof trace_shader_records[handle].fragment,"%.159s",frag?frag:"");
+    trace_shader_records[handle].flags=r->scratch[3];
+}
+static void trace_shader_program(GLuint program){
+    uintptr_t manager=0,table=0;uint32_t count=0;bool found=false;
+    if(trace_manager_global&&trace_read(trace_manager_global,&manager,sizeof manager)&&manager&&
+       trace_read((const void*)(manager+0x20040),&table,sizeof table)&&table&&
+       trace_read((const void*)(manager+0x20048),&count,sizeof count)&&count<=4096){
+        for(uint32_t i=0;i<count;i++){
+            if(!trace_shader_records[i].fragment[0])continue;
+            uintptr_t obj=0;GLuint id=0;
+            if(trace_read((const void*)(table+(uintptr_t)i*sizeof obj),&obj,sizeof obj)&&obj&&
+               trace_read((const void*)obj,&id,sizeof id)&&id==program){
+                api->Log("GIB PIXEL shader program=%u handle=%u vertex=%s fragment=%s flags=%llx",program,i,trace_shader_records[i].vertex,trace_shader_records[i].fragment,(unsigned long long)trace_shader_records[i].flags);
+                found=true;
+            }
+        }
+    }
+    if(!found)api->Log("GIB PIXEL shader program=%u has no recorded native handle",program);
+    /* Driver source is an additional independent clue if shader objects are retained. */
+    void (APIENTRY *attached)(GLuint,GLsizei,GLsizei*,GLuint*)=(void*)wglGetProcAddress("glGetAttachedShaders");
+    void (APIENTRY *getiv)(GLuint,GLenum,GLint*)=(void*)wglGetProcAddress("glGetShaderiv");
+    void (APIENTRY *source)(GLuint,GLsizei,GLsizei*,char*)=(void*)wglGetProcAddress("glGetShaderSource");
+    if((uintptr_t)attached<=3||(intptr_t)attached==-1||(uintptr_t)getiv<=3||(intptr_t)getiv==-1||(uintptr_t)source<=3||(intptr_t)source==-1)return;
+    GLuint shaders[8]={0};GLsizei n=0;attached(program,8,&n,shaders);
+    for(GLsizei i=0;i<n;i++){
+        GLint type=0,len=0;getiv(shaders[i],0x8b4f,&type);if(type!=0x8b30)continue;
+        getiv(shaders[i],0x8b88,&len);if(len<=1||len>262144)continue;
+        char *buf=malloc((size_t)len);if(!buf)continue;
+        GLsizei written=0;source(shaders[i],len,&written,buf);
+        /* Export the actual fragment source once per changed draw into the log
+           as bounded lines. This is manual diagnostic output only. */
+        api->Log("GIB PIXEL fragment source program=%u length=%d",program,(int)written);
+        for(char *line=buf;written>0&&line<buf+written;){
+            char *end=memchr(line,'\n',(size_t)(buf+written-line));if(!end)end=buf+written;
+            size_t remaining=(size_t)(end-line);
+            while(remaining){int chunk=remaining>400?400:(int)remaining;api->Log("GIB PIXEL GLSL %.*s",chunk,line);line+=chunk;remaining-=(size_t)chunk;}
+            line=end<buf+written?end+1:end;
+        }
+        free(buf);
+    }
+}
+
 /* Manual one-pixel draw attribution. No readbacks on ordinary frames.
    Sample the same default-framebuffer pixel before/after each native draw. */
 static struct {bool down,active;double u,v;unsigned draws,changes;const char *phase;uintptr_t base;} suspicion_trace;
@@ -77,8 +142,13 @@ static void suspicion_trace_draw_post(DK2ML_Regs *r){
     uint64_t before=r->scratch[2]&0x1ffffffffull,after=suspicion_trace_pixel();
     if(!after||(uint32_t)before==(uint32_t)after)return;
     suspicion_trace.changes++;
-    if(suspicion_trace.changes<=512)api->Log("GIB PIXEL draw=%u phase=%s caller-rva=0x%llx program=%u rgba=%08x->%08x scopes=%u/%u/%u",
-        suspicion_trace.draws,suspicion_trace.phase,(unsigned long long)r->scratch[3],(unsigned)(r->scratch[2]>>33),(unsigned)before,(unsigned)after,area_scope,fov_scope,suspicion_scope);
+    if(suspicion_trace.changes<=512){
+        uintptr_t wrapper=trace_vertex_return>=suspicion_trace.base?trace_vertex_return-suspicion_trace.base:0;
+        GLuint program=(GLuint)(r->scratch[2]>>33);
+        api->Log("GIB PIXEL draw=%u phase=%s caller-rva=0x%llx vertex-parent-rva=0x%llx program=%u rgba=%08x->%08x scopes=%u/%u/%u",
+            suspicion_trace.draws,suspicion_trace.phase,(unsigned long long)r->scratch[3],(unsigned long long)wrapper,program,(unsigned)before,(unsigned)after,area_scope,fov_scope,suspicion_scope);
+        if(program&&suspicion_trace.changes<=16)trace_shader_program(program);
+    }
 }
 static int suspicion_trace_game_pre(DK2ML_Regs *r,void *u){
     (void)r;(void)u;suspicion_trace_start();return DK2ML_CALL_ORIGINAL;

@@ -48,3 +48,6 @@ User's 0.9.7-dev log confirms all five native checks, actual suspicion shader so
 
 ## 0.9.10-dev diagnostic
 The previous manual bypass and paired screenshot capture are removed. A normal capture showed identical images immediately before and after the dedicated suspicion renderer, and bypassing it did not remove the red regions. Ctrl+Alt+F9 traces a single game frame at the mouse position, with default-framebuffer pixel color changes, shader program and native caller RVA. Only manual tracing uses readbacks; never ship this diagnostic in a release. Local regression and in-game validation are required.
+
+## 0.9.11-dev diagnostic
+Selected concealed red pixel becomes red during the scene blend/effects stage (draw 431 through DrawVertexArray), and is then darkened by RenderVolumetricHumanFOV (native return RVA 0x147bae). RenderSceneUI does not change it. The next one-frame trace adds the caller of DrawVertexArray and records native RequestShader handles/path names. The shader manager table and program-ID access are guarded by exact 114-B machine code; diagnostic reads use ReadProcessMemory. If available, actual retained GL fragment sources are logged for changed draws. No new masking behavior or rendering hooks outside the diagnostic is introduced. Local build and actual trace remain required.
