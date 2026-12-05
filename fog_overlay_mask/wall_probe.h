@@ -34,6 +34,13 @@ static bool wall_probe_save(const wchar_t *game_dir){
 static _Thread_local uintptr_t trace_vertex_return;
 static const unsigned char *trace_manager_global;
 static struct {char vertex[160],fragment[160];uint64_t flags;} trace_shader_records[4096];
+// The 0.9.11 runtime trace attributed the leak to this exact native variant.
+static bool trace_batch_shader_matches(uint16_t handle){
+    return handle<sizeof trace_shader_records/sizeof trace_shader_records[0]&&
+        trace_shader_records[handle].flags==0x1400000ull&&
+        !strcmp(trace_shader_records[handle].vertex,"data/shaders/unified.vert")&&
+        !strcmp(trace_shader_records[handle].fragment,"data/shaders/unified.frag");
+}
 static bool trace_read(const void *src,void *dst,size_t bytes){
     SIZE_T read=0;return src&&ReadProcessMemory(GetCurrentProcess(),src,dst,bytes,&read)&&read==bytes;
 }

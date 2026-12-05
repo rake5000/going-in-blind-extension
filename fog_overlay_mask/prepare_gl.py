@@ -93,3 +93,14 @@ if sus.exists():
    text=expand(source.read_text())
    (out/f'suspicion-{variant}.{stage}').write_text(text.replace('#version 140','#version 140'+flags,1))
  (root/'live-fixture-sources.json').write_text(json.dumps(records,indent=2)+'\n')
+
+# 0.9.11 trace flags 0x1400000: the native shader define registration
+# order selects VERTEX_MULTIPLY_COLOR and PIXEL_TEXTURE_DIFFUSE.
+# Also compile an unrelated lit/fog variant with the batch branch excluded.
+batch_text=expand((root/'fixtures/patched-batch-unified.frag').read_text())
+batch_flags=precision+'\n#define VERTEX_MULTIPLY_COLOR\n#define PIXEL_TEXTURE_DIFFUSE\n#define VERTEX_TEXCOORD1\n#define VERTEX_COLOR\n'
+(out/'batch-unified.frag').write_text(batch_text.replace('#version 140','#version 140'+batch_flags,1))
+batch_vert=expand((game/'data/shaders/unified.vert').read_text())
+(out/'batch-unified.vert').write_text(batch_vert.replace('#version 140','#version 140'+batch_flags,1))
+(out/'batch-unified-unrelated.frag').write_text(batch_text.replace('#version 140','#version 140'+defines,1))
+(root/'live-fixture-sources.json').write_text(json.dumps(records,indent=2)+'\n')

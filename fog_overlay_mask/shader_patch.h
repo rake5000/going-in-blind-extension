@@ -22,6 +22,25 @@ static int patch_alpha(char *text,size_t length,size_t capacity,const char *flag
     size_t a=(size_t)(main-text),b=(size_t)(end-text),d=strlen(declaration),c=strlen(body);if(length+d+c>=capacity)return -1;
     char *out=malloc(length+d+c+1);if(!out)return -1;memcpy(out,text,a);memcpy(out+a,declaration,d);memcpy(out+a+d,text+a,b-a);memcpy(out+b+d,body,c);memcpy(out+b+d+c,text+b,length-b);out[length+d+c]=0;memcpy(text,out,length+d+c+1);free(out);return (int)(length+d+c);
 }
+/* 114-B leak: unified textured, vertex-multiply variant, not the general
+   lighting/fog shaders. Independent opt-in uniform defaults to zero.
+   Guard the source variant too, so unrelated programs gain no sampler. */
+static int patch_batch_suspicion(char *text,size_t length,size_t capacity){
+    if(!text||length>=capacity)return -1;
+    const char *marker="RAKE_LIVE_BATCH_SUSPICION_V1";
+    if(strstr(text,marker))return (int)length;
+    const char *main=strstr(text,"void main"),*end=strrchr(text,'}');
+    if(!main||!end||end<main||!strstr(text,"outFragColor0"))return -1;
+    const char *guard="#if defined(VERTEX_MULTIPLY_COLOR) && defined(PIXEL_TEXTURE_DIFFUSE) && !defined(LIGHTING_ENABLED) && !defined(FOG_OF_WAR) && !defined(PIXEL_TEXTURE_REFLECTION) && !defined(PIXEL_TEXTURE_SPECULAR) && !defined(PIXEL_ALPHA_TEST) && !defined(TERRAIN) && !defined(HEIGHT_FOG)\n";
+    char decl[768],body[1024];
+    snprintf(decl,sizeof decl,"\n// %s\n%suniform sampler2D rakeLiveMask;\nuniform int rakeBatchSuspicion;\n#endif\n",marker,guard);
+    snprintf(body,sizeof body,"\n%sif (rakeBatchSuspicion != 0) { float rakeVisible = 1.0 - clamp(texelFetch(rakeLiveMask, ivec2(gl_FragCoord.xy), 0).r, 0.0, 1.0); if (rakeVisible <= 0.0) discard; outFragColor0.a *= rakeVisible; if (rakeBatchSuspicion == 2) outFragColor0.rgb *= rakeVisible; }\n#endif\n",guard);
+    size_t a=(size_t)(main-text),b=(size_t)(end-text),d=strlen(decl),c=strlen(body);
+    if(length+d+c>=capacity)return -1;
+    char *out=malloc(length+d+c+1);if(!out)return -1;
+    memcpy(out,text,a);memcpy(out+a,decl,d);memcpy(out+a+d,text+a,b-a);memcpy(out+b+d,body,c);memcpy(out+b+d+c,text+b,length-b);out[length+d+c]=0;
+    memcpy(text,out,length+d+c+1);free(out);return (int)(length+d+c);
+}
 static int patch_source(char *text,size_t length,size_t capacity,int kind){
     if(!text||length>=capacity)return -1;
     if(kind==1)return patch_alpha(text,length,capacity,"rakeLiveEnabled","RAKE_LIVE_FOV_V1");

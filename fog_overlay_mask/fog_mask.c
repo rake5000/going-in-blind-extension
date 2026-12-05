@@ -9,14 +9,17 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.11-dev","Rake5000","",114);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.12-dev","Rake5000","",114);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
 static _Thread_local GLuint grenade_texture;
 static void *render_device;
 static int grenade_texture_offset;
-static bool inlined_paths,separate_guarded_paths,suspicion_supported;
+static bool inlined_paths,separate_guarded_paths,suspicion_supported,batch_suspicion_supported;
+static _Thread_local bool batch_blend_scope,batch_suspicion_caller;
+static uintptr_t batch_suspicion_return;
+static unsigned batch_suspicion_reports;
 static _Thread_local bool trajectory_caller;
 static uintptr_t trajectory_return;
 static unsigned patched[6],reports;
@@ -33,7 +36,12 @@ static void changed(void){wall_reset();live_locations_reset();live.valid=live.re
 static int source_pre(DK2ML_Regs *r,void *u){(void)u;r->scratch[0]=r->rcx;r->scratch[1]=r->r9;return DK2ML_CALL_ORIGINAL;}
 static void source_post(DK2ML_Regs *r,void *u){
     (void)u;int kind=patch_kind((const char*)(uintptr_t)r->scratch[0]);if(kind<0||(int)r->rax<=0||(kind==5&&!suspicion_supported))return;
-    int n=patch_source((char*)(uintptr_t)r->scratch[1],(size_t)r->rax,65536,kind);
+    char *source=(char*)(uintptr_t)r->scratch[1];size_t original=(size_t)r->rax;
+    int n=patch_source(source,original,65536,kind);
+    if(kind==3&&batch_suspicion_supported){
+        int m=patch_batch_suspicion(source,n>0?(size_t)n:original,65536);
+        if(m>0)n=m;
+    }
     if(n>0){live_locations_reset();r->rax=(unsigned)n;if(!patched[kind]++)api->Log("GIB live coverage: patched %s before shader source CRC",(const char*)(uintptr_t)r->scratch[0]);}
 }
 static int solid_pre(DK2ML_Regs *r,void *u){
@@ -45,8 +53,8 @@ static int solid_pre(DK2ML_Regs *r,void *u){
 static void solid_post(DK2ML_Regs *r,void *u){(void)u;if(r->scratch[0])live_phase_end();suspicion_trace_phase("solid-exit");}
 static int blend_pre(DK2ML_Regs *r,void *u){(void)u;suspicion_trace_phase("blend-entry");r->scratch[0]=blend_scope;blend_scope++;return DK2ML_CALL_ORIGINAL;}
 static void blend_post(DK2ML_Regs *r,void *u){(void)u;blend_scope=(unsigned)r->scratch[0];suspicion_trace_phase("blend-exit");}
-static int batch_pre(DK2ML_Regs *r,void *u){(void)u;r->scratch[0]=0;if(!live.direct_mode&&enable_setting.value&&blend_scope&&live.valid&&!live.phase&&live_phase_begin(false))r->scratch[0]=1;return DK2ML_CALL_ORIGINAL;}
-static void batch_post(DK2ML_Regs *r,void *u){(void)u;if(r->scratch[0])live_phase_end();}
+static int batch_pre(DK2ML_Regs *r,void *u){(void)u;r->scratch[0]=0;r->scratch[1]=batch_blend_scope;batch_blend_scope=blend_scope&&(uint32_t)r->rdx==1;if(!live.direct_mode&&enable_setting.value&&blend_scope&&live.valid&&!live.phase&&live_phase_begin(false))r->scratch[0]=1;return DK2ML_CALL_ORIGINAL;}
+static void batch_post(DK2ML_Regs *r,void *u){(void)u;if(r->scratch[0])live_phase_end();batch_blend_scope=r->scratch[1]!=0;}
 static int paths_pre(DK2ML_Regs *r,void *u){
     (void)u;r->scratch[0]=fov_scope;r->scratch[1]=grenade_texture;fov_scope++;grenade_texture=0;
     if(enable_setting.value&&render_device&&r->rcx){
@@ -102,18 +110,41 @@ static bool grenade_path_selected(void){
 // RenderPaths caller at the vertex-array wrapper; consume it at ActualDrawCall,
 // where the native draw state is finalized. Restore the scope on every return.
 static int trajectory_pre(DK2ML_Regs *r,void *u){
-    (void)u;r->scratch[0]=trajectory_caller;r->scratch[1]=trace_vertex_return;
+    (void)u;r->scratch[0]=trajectory_caller;r->scratch[1]=trace_vertex_return;r->scratch[2]=batch_suspicion_caller;
     trace_vertex_return=r->stack?(uintptr_t)r->stack[0]:0;
     trajectory_caller=fov_scope&&r->stack&&(uintptr_t)r->stack[0]==trajectory_return;
+    batch_suspicion_caller=false;
+    // Exact 114-B RenderObjectsBatches call site: R15 points to the live batch
+    // whose uint16 shader handle was read by the native code at +0x19d.
+    if(batch_suspicion_supported&&enable_setting.value&&batch_blend_scope&&trace_vertex_return==batch_suspicion_return&&r->r15&&!wall_replay){
+        uint16_t handle;memcpy(&handle,(const void*)(uintptr_t)(r->r15+8),sizeof handle);
+        batch_suspicion_caller=trace_batch_shader_matches(handle);
+    }
     return DK2ML_CALL_ORIGINAL;
 }
-static void trajectory_post(DK2ML_Regs *r,void *u){(void)u;trajectory_caller=r->scratch[0]!=0;trace_vertex_return=(uintptr_t)r->scratch[1];}
+static void trajectory_post(DK2ML_Regs *r,void *u){(void)u;trajectory_caller=r->scratch[0]!=0;trace_vertex_return=(uintptr_t)r->scratch[1];batch_suspicion_caller=r->scratch[2]!=0;}
+static void batch_suspicion_consumer(LiveConsumer *s){
+    if(!enable_setting.value||!live.direct_mode||!live.loaded)return;
+    // Native roof capture is in RenderSceneSolid, before this blend batch.
+    // Reuse the resolved texture in RenderSceneUI; never resolve twice.
+    if(!live.ready&&wall_roofs.valid&&!live.phase)(void)roof_direct_finish();
+    GLint src=0,dst=0,eq=0;glGetIntegerv(0x80c9,&src);glGetIntegerv(0x80c8,&dst);glGetIntegerv(0x8009,&eq);
+    bool compatible=glIsEnabled(GL_BLEND)&&dst==GL_ONE_MINUS_SRC_ALPHA&&eq==0x8006&&(src==GL_SRC_ALPHA||src==GL_ONE);
+    if(compatible)live_sample_before(s,true,"rakeBatchSuspicion");
+    if(s->changed&&src==GL_ONE)lUniform1i(s->uniform,2);
+    if(api&&(batch_suspicion_reports<6||suspicion_trace.active)){
+        GLint program=0;glGetIntegerv(0x8b8d,&program);
+        api->Log("GIB BATCH suspicion: program=%d ready=%d roofs=%d bound=%d blend=%x/%x/%x compatible=%d copies=%u",program,live.ready,wall_roofs.valid,s->changed,(unsigned)src,(unsigned)dst,(unsigned)eq,compatible,live.copies);
+        batch_suspicion_reports++;
+    }
+}
 static int draw_pre(DK2ML_Regs *r,void *u){
-    (void)u;r->scratch[0]=0;suspicion_trace_draw_pre(r);if(wall_replay)return DK2ML_CALL_ORIGINAL;if(!live.phase&&!fov_scope&&!area_scope&&!suspicion_scope)return DK2ML_CALL_ORIGINAL;
+    (void)u;r->scratch[0]=0;suspicion_trace_draw_pre(r);if(wall_replay)return DK2ML_CALL_ORIGINAL;if(!live.phase&&!fov_scope&&!area_scope&&!suspicion_scope&&!batch_suspicion_caller)return DK2ML_CALL_ORIGINAL;
     if(call_depth>=32){live.valid=false;return DK2ML_CALL_ORIGINAL;}
     LONGLONG cpu=perf_cpu_begin();unsigned i=call_depth++;r->scratch[0]=i+1;memset(&calls[i],0,sizeof calls[i]);
     if(live.phase)live_draw_before(&calls[i].record);
-    if(fov_scope||area_scope||suspicion_scope)live_consumer_before(&calls[i].consumer,enable_setting.value);
+    if(batch_suspicion_caller)batch_suspicion_consumer(&calls[i].consumer);
+    else if(fov_scope||area_scope||suspicion_scope)live_consumer_before(&calls[i].consumer,enable_setting.value);
     if(suspicion_scope)suspicion_diagnostic(&calls[i].consumer);
     bool standard=calls[i].consumer.changed;
     bool path_draw=separate_guarded_paths?trajectory_caller:(!inlined_paths||(r->stack&&(uintptr_t)r->stack[0]==trajectory_return));
@@ -126,7 +157,7 @@ static void draw_post(DK2ML_Regs *r,void *u){(void)u;if(r->scratch[0]){LONGLONG 
 static int ui_pre(DK2ML_Regs *r,void *u){
     suspicion_trace_phase("ui-entry");if(inlined_paths)paths_pre(r,u);
     live_observe();if(!enable_setting.value){live.ready=false;perf_ui=perf_begin(P_UI);return DK2ML_CALL_ORIGINAL;}
-    if(live.direct_mode?roof_direct_finish():live_finish()){
+    if(live.direct_mode?(live.ready||roof_direct_finish()):live_finish()){
         if(!live.direct_mode)wall_finish();
         if(reports<2)api->Log("Official roof mask: mode=%s ready=%d fast-used=%d captures=%u errors=%u last=0x%x",live.direct_mode?"floor-plus-roof":"wall-supplement",live.direct_mode?live.ready:live_wall_ready,wall_roofs.fast_used,wall_roofs.passes,wall_roofs.errors,wall_roofs.error);
         if(reports++<2)api->Log("GIB mask ready: mode=%s %dx%d samples=%d phases=%u copies=%u GIB surface draws=%u skipped-blend=%u; no CPU image readback",live.direct_mode?"roof-direct":"surface",live.width,live.height,live.samples,live.phases,live.copies,live.draws,live.skipped);
@@ -154,8 +185,19 @@ static bool direct_call(const unsigned char *call,const void *target){
     memcpy(&displacement,call+1,sizeof displacement);
     return call+5+displacement==target;
 }
+static bool batch_suspicion_contract(const unsigned char *unified,const unsigned char *batch,const unsigned char *blend,const unsigned char *draw){
+    const unsigned char prefix[]={0x89,0x54,0x24,0x10,0x48,0x81,0xec,0x88,0,0,0};
+    const unsigned char handle[]={0x41,0x0f,0xb7,0x4f,0x08};
+    const unsigned char context[]={0x41,0x83,0x7f,0x18,0x00,0x45,0x8b,0x4f,0x1c,0x41,0x8b,0x4f,0x14,0x0f,0x95,0xc2,0x89,0x44,0x24,0x28,0x44,0x89,0x44,0x24,0x20,0x45,0x33,0xc0};
+    const unsigned char pass[]={0xba,0x01,0,0,0};
+    return unified&&batch&&blend&&draw&&(uintptr_t)batch+0xd00==(uintptr_t)unified&&
+        (uintptr_t)blend-(uintptr_t)unified==0xded0&&!memcmp(batch,prefix,sizeof prefix)&&
+        !memcmp(batch+0x19d,handle,sizeof handle)&&!memcmp(batch+0x47c-sizeof context,context,sizeof context)&&
+        !memcmp(blend+0x78f-sizeof pass,pass,sizeof pass)&&direct_call(blend+0x78f,batch)&&direct_call(batch+0x47c,draw);
+}
 static bool configure_renderer(uint32_t version){
     trajectory_return=0;trajectory_caller=false;separate_guarded_paths=false;suspicion_supported=false;
+    batch_suspicion_return=0;batch_suspicion_supported=false;batch_suspicion_caller=batch_blend_scope=false;batch_suspicion_reports=0;
     inlined_paths=version>=113;
     const unsigned char *unified=api->ResolveSymbol("GameRenderer::SetUnifiedTextures");
     const unsigned char prefix[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x05};
@@ -215,6 +257,10 @@ static bool configure_renderer(uint32_t version){
                 api->Log("GIB suspicion native guard: checks=0x%x wrapper opcode=0x%x",checks,(unsigned)client[0x16e]);
             }else api->Log("GIB suspicion native guard: address mismatch sus=%p client=%p unified=%p",(void*)sus,(void*)client,(void*)unified);
             suspicion_supported=checks==31;
+            const unsigned char *batch=api->ResolveSymbol("RenderObjectsBatches");
+            const unsigned char *blend=api->ResolveSymbol("GameRenderer::RenderSceneBlendAndEffects");
+            if(batch_suspicion_contract(unified,batch,blend,draw))batch_suspicion_return=(uintptr_t)(batch+0x481);
+            api->Log("GIB batch suspicion native guard: %s",batch_suspicion_return?"passed":"unsupported");
             return true;
         }
     }
@@ -278,11 +324,13 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
            (uintptr_t)request-(uintptr_t)unified==0x74e30&&!memcmp(request,rp,sizeof rp)&&
            !memcmp(vol+0x4d,table_code,sizeof table_code)){
             int32_t rel;memcpy(&rel,vol+0x50,sizeof rel);trace_manager_global=vol+0x54+rel;
-            if(hook("CShaderManager::RequestShader",trace_shader_request_pre,trace_shader_request_post))
+            if(hook("CShaderManager::RequestShader",trace_shader_request_pre,trace_shader_request_post)){
                 api->Log("GIB PIXEL native shader attribution ready");
-            else trace_manager_global=NULL;
+                batch_suspicion_supported=batch_suspicion_return!=0;
+            }else trace_manager_global=NULL;
         }
         if(!trace_manager_global)api->Log("GIB PIXEL native shader attribution unavailable; driver source fallback only");
     }
-    api->Log("Ready 0.9.11-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported?"enabled":"unsupported");return 0;
+    api->Log("GIB batch suspicion masking %s",batch_suspicion_supported?"enabled":"unsupported");
+    api->Log("Ready 0.9.12-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported?"enabled":"unsupported");return 0;
 }

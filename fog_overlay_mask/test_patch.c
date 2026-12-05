@@ -13,6 +13,14 @@ int main(void){
    int base=coverage_patch(base_only,original_n,sizeof base_only);assert(base>0);memcpy(copy,original,original_n+1);
    assert(patch_source(original,original_n,(size_t)base+1,3)<0&&!strcmp(original,copy));
   }
+  if(kinds[i]==3){
+   char batch[65536];memcpy(batch,text,(size_t)size+1);
+   assert(patch_batch_suspicion(batch,(size_t)size,(size_t)size+1)<0&&!strcmp(batch,text));
+   int bn=patch_batch_suspicion(batch,(size_t)size,sizeof batch);assert(bn>size&&strstr(batch,"RAKE_LIVE_BATCH_SUSPICION_V1")&&strstr(batch,"rakeBatchSuspicion")&&strstr(batch,"discard;"));
+   assert(patch_batch_suspicion(batch,(size_t)bn,sizeof batch)==bn);
+   FILE *bf=fopen("fixtures/patched-batch-unified.frag","wb");assert(bf&&fwrite(batch,1,(size_t)bn,bf)==(size_t)bn);fclose(bf);
+   puts("PASS targeted unified batch mask insertion, capacity and idempotency");
+  }
   if(kinds[i]==1)assert(!strstr(text,"rakeWallMask"));
   if(kinds[i]==2||kinds[i]==4)assert(strstr(text,"rakeWallMask")&&strstr(text,"max(rakeHide,"));
   const char *marker=kinds[i]==3?"RAKE_GIB_COVERAGE_V1":(kinds[i]==2?"RAKE_LIVE_AREA_V1":(kinds[i]==4?"RAKE_LIVE_THROW_V1":"RAKE_LIVE_FOV_V1"));assert(strstr(text,marker));snprintf(path,sizeof path,"fixtures/patched-%s",names[i]);f=fopen(path,"wb");assert(f);assert(fwrite(text,1,(size_t)size,f)==(size_t)size);fclose(f);printf("PASS live shader patch: %s, capacity guard and idempotency\n",names[i]);

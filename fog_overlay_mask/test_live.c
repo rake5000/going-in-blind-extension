@@ -125,6 +125,13 @@ int main(int argc,char **argv){
         size_t fn=fread(sf,1,sizeof sf-1,ff);sf[fn]=0;fclose(ff);
         program(sv,sf);printf("PASS actual suspicion shader pair (%s) compiles and links\n",sus_variants[i]);
     }
+    {
+        char bv[65536],bf[65536];FILE *v=fopen("gl-fixtures/batch-unified.vert","rb"),*f=fopen("gl-fixtures/batch-unified.frag","rb");assert(v&&f);
+        size_t vn=fread(bv,1,sizeof bv-1,v),fn=fread(bf,1,sizeof bf-1,f);bv[vn]=0;bf[fn]=0;fclose(v);fclose(f);
+        GLuint bp=program(bv,bf);assert(lGetUniformLocation(bp,"rakeBatchSuspicion")>=0);
+        f=fopen("gl-fixtures/batch-unified-unrelated.frag","rb");assert(f);fn=fread(bf,1,sizeof bf-1,f);bf[fn]=0;fclose(f);compile(0x8b30,bf);
+        puts("PASS real unified batch variant compiles and links; unrelated lit variant compiles");
+    }
     const char *vertex="#version 140\n#extension GL_ARB_compatibility : enable\nout vec4 pxMapTexCoords;void main(){gl_Position=gl_Vertex;pxMapTexCoords=vec4(.5);}";
     const char *fragment="#version 140\n#define FOG_OF_WAR\n#define LIGHTING_ENABLED\nuniform int ambient;uniform int seen;uniform vec4 color;uniform sampler2D inTex5;in vec4 pxMapTexCoords;out vec4 outFragColor0;\n#define inAmbientColorIdx ambient\nvec4 doFogOfWar(vec4 c,sampler2D t,vec4 uv,vec3 fog){return vec4(mix(fog,c.rgb,float(seen)),c.a);}\nvoid main(){vec4 diffuseColor=color;if(color.a<0.0)discard;vec4 fogged_color;if(inAmbientColorIdx == 0){fogged_color=doFogOfWar(diffuseColor,inTex5,pxMapTexCoords,vec3(.5));}else{fogged_color = doFogOfWar(diffuseColor, inTex5, pxMapTexCoords, vec3(0.0, 0.0, 0.0));}diffuseColor=fogged_color;outFragColor0 = diffuseColor;}";
     GLuint plain=program(vertex,fragment);char patched[65536];strcpy(patched,fragment);assert(patch_source(patched,strlen(patched),sizeof patched,3)>0);GLuint p=program(vertex,patched);
@@ -292,13 +299,33 @@ int main(int argc,char **argv){
     assert(solid_pre(&solid,NULL)==DK2ML_CALL_ORIGINAL&&!solid.scratch[0]&&!live.phase&&live.direct_mode);scene(p);solid_post(&solid,NULL);
     glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,reference);glReadPixels(0,0,width,height,GL_STENCIL_INDEX,GL_UNSIGNED_BYTE,reference_stencil);if(msaa)glReadPixels(0,0,width,height,GL_DEPTH_COMPONENT,GL_FLOAT,reference_depth);
     qUseProgram(mock_roof_program);unsigned roof_calls_before=mock_roof_calls;roofs_pre(&roof_regs,NULL);assert(roof_regs.scratch[0]);roofs_post(&roof_regs,NULL);assert(mock_roof_calls==roof_calls_before+2&&wall_roofs.valid);
-    assert(blend_pre(&blend,NULL)==DK2ML_CALL_ORIGINAL);assert(batch_pre(&batch,NULL)==DK2ML_CALL_ORIGINAL&&!batch.scratch[0]&&!live.phase);batch_post(&batch,NULL);blend_post(&blend,NULL);
+    assert(blend_pre(&blend,NULL)==DK2ML_CALL_ORIGINAL);assert(batch_pre(&batch,NULL)==DK2ML_CALL_ORIGINAL&&!batch.scratch[0]&&!live.phase);
+    // Resolve the freshly captured roof mask in the blend pass, but keep the
+    // reference framebuffer untouched while testing the actual consumer path.
+    char batch_src[8192]="#version 140\n#define VERTEX_MULTIPLY_COLOR\n#define PIXEL_TEXTURE_DIFFUSE\nout vec4 outFragColor0;void main(){outFragColor0=vec4(1,0,0,1);}";
+    assert(patch_batch_suspicion(batch_src,strlen(batch_src),sizeof batch_src)>0);
+    GLuint batch_program=program(vertex,batch_src);qUseProgram(batch_program);
+    glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    LiveConsumer batch_consumer={0};assert(!live.ready);batch_suspicion_consumer(&batch_consumer);
+    assert(batch_consumer.changed&&live.ready&&live.copies==(msaa?1u:0u));live_consumer_after(&batch_consumer);
+    glDisable(GL_BLEND);qUseProgram(mock_roof_program);
+    batch_post(&batch,NULL);blend_post(&blend,NULL);
     assert(ui_pre(&solid,NULL)==DK2ML_CALL_ORIGINAL);ui_post(&solid,NULL);assert(live.ready&&live_primary_mask==wall_roofs.texture&&!live_wall_ready&&live.phases==0&&live.draws==0&&live.copies==(msaa?1u:0u));
     glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,actual);glReadPixels(0,0,width,height,GL_STENCIL_INDEX,GL_UNSIGNED_BYTE,actual_stencil);if(msaa)glReadPixels(0,0,width,height,GL_DEPTH_COMPONENT,GL_FLOAT,actual_depth);
     assert(!memcmp(reference,actual,pixels*4)&&!memcmp(reference_stencil,actual_stencil,pixels));if(msaa)assert(!memcmp(reference_depth,actual_depth,pixels*4));
     lBindFramebuffer(L_READ,wall_roofs.resolve);glReadBuffer(L_COLOR);glReadPixels(0,0,8,4,GL_RED,GL_UNSIGNED_BYTE,wall_pixels);lBindFramebuffer(L_READ,(GLuint)read);
     for(int y=0;y<4;y++)for(int x=0;x<8;x++)assert(wall_pixels[y*8+x]==((x==1||x==4)&&y==1?255:0));
     glClearColor(0,0,0,1);glDisable(GL_DEPTH_TEST);glDisable(GL_STENCIL_TEST);glDisable(GL_SCISSOR_TEST);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    qUseProgram(batch_program);
+    for(int mode=0;mode<2;mode++)for(int scope=0;scope<2;scope++)for(int enabled=0;enabled<2;enabled++){
+        glBlendFunc(mode?GL_ONE:GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+        enable_setting.value=enabled!=0;batch_suspicion_caller=scope!=0;glClear(GL_COLOR_BUFFER_BIT);draw(false,1);
+        batch_suspicion_caller=false;glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);
+        for(int i=0;i<32;i++)assert(output[i*4]==((scope&&enabled&&wall_pixels[i]==255)?0:255));
+        GLint flag=-1;lGetUniformiv(batch_program,lGetUniformLocation(batch_program,"rakeBatchSuspicion"),&flag);assert(flag==0);
+    }
+    assert(live.copies==(msaa?1u:0u));enable_setting.value=true;glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    puts("PASS batch masking in blend phase, straight/premultiplied alpha, unrelated scope and disabled parity, one resolve reused by UI");
     qUseProgram(fov_program);glClear(GL_COLOR_BUFFER_BIT);fov_scope=1;draw(false,1);fov_scope=0;glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);assert(!output[(1*8+1)*4+2]&&!output[(1*8+4)*4+2]&&output[(1*8+2)*4+2]>200);
     qUseProgram(area_program);qUniform4f(lGetUniformLocation(area_program,"tint"),.9f,.1f,.1f,1);glClear(GL_COLOR_BUFFER_BIT);area_scope=1;draw(false,1);area_scope=0;glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);assert(!output[(1*8+1)*4]&&!output[(1*8+4)*4]&&output[(1*8+2)*4]>200);
     qUseProgram(throw_program);grenade_texture=grenade;lActiveTexture(0x84c0);glBindTexture(GL_TEXTURE_2D,grenade);glClear(GL_COLOR_BUFFER_BIT);fov_scope=1;draw(false,1);fov_scope=0;glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);assert(!output[(1*8+1)*4]&&!output[(1*8+4)*4]&&output[(1*8+2)*4]>200);
