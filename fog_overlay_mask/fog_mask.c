@@ -161,11 +161,23 @@ static bool configure_renderer(uint32_t version){
             const unsigned char *sus=api->ResolveSymbol("GameRenderer::RenderSuspiciousAreas");
             const unsigned char *client=api->ResolveSymbol("Render::DrawClientSideBuffer");
             const unsigned char sp[]={0x48,0x8b,0xc4,0x57,0x48,0x81,0xec,0xc0,0x01,0x00,0x00};
-            suspicion_supported=sus&&client&&
-                (uintptr_t)sus+0x1c90==(uintptr_t)unified&&
-                (uintptr_t)client-(uintptr_t)unified==0x6c8f0&&
-                !memcmp(sus,sp,sizeof sp)&&direct_call(ui+0x13a,sus)&&
-                direct_call(sus+0x419,client)&&direct_call(client+0x16e,actual);
+            // The client-side wrapper may tail-jump to ActualDrawCall. Verify
+            // the rel32 target at the exact audited instruction in either case.
+            unsigned checks=0;
+            if(sus&&client&&
+               (uintptr_t)sus+0x1c90==(uintptr_t)unified&&
+               (uintptr_t)client-(uintptr_t)unified==0x6c8f0){
+                checks|=1;
+                if(!memcmp(sus,sp,sizeof sp))checks|=2;
+                if(direct_call(ui+0x13a,sus))checks|=4;
+                if(direct_call(sus+0x419,client))checks|=8;
+                if(client[0x16e]==0xe8||client[0x16e]==0xe9){
+                    int32_t rel;memcpy(&rel,client+0x16f,4);
+                    if(client+0x173+rel==actual)checks|=16;
+                }
+                api->Log("GIB suspicion native guard: checks=0x%x wrapper opcode=0x%x",checks,(unsigned)client[0x16e]);
+            }else api->Log("GIB suspicion native guard: address mismatch sus=%p client=%p unified=%p",(void*)sus,(void*)client,(void*)unified);
+            suspicion_supported=checks==31;
             return true;
         }
     }

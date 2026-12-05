@@ -105,6 +105,10 @@ int main(void){
     sus[0x41a]^=1;
     assert(DK2ML_PluginInit(&a,NULL)==0&&!suspicion_supported&&suspicion_hooks==0);
     options=draw_hooks=trajectory_hooks=0;sus[0x41a]^=1;
+    client[0x16f]^=1;
+    assert(DK2ML_PluginInit(&a,NULL)==0&&!suspicion_supported&&suspicion_hooks==0);
+    options=draw_hooks=trajectory_hooks=0;client[0x16f]^=1;
+    client[0x16e]=0xe9;
     assert(DK2ML_PluginInit(&a,NULL)==0&&options==1&&draw_hooks==1&&trajectory_hooks==1&&suspicion_supported&&suspicion_hooks==1);
     DK2ML_Regs s0={0},s1={0};
     assert(suspicion_scope==0);
