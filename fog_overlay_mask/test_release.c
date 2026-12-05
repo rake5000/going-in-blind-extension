@@ -4,11 +4,12 @@
 #include <assert.h>
 static unsigned options;
 static DK2ML_Option saved_option;
-static unsigned char renderer_code[0x6c800]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x05};
+static unsigned char renderer_storage[0x2000+0x6cb00]={[0x2000]=0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x05};
+#define renderer_code (renderer_storage+0x2000)
 static uint32_t version=112;
 static unsigned draw_hooks;
 static bool bad_texture_offset,new_114,missing_actual;
-static unsigned trajectory_hooks;
+static unsigned trajectory_hooks,suspicion_hooks;
 static const wchar_t *config_dir(void){return L"offline-release-config\\";}
 static uint32_t game_version(void){return version;}
 static void silent_log(const char *fmt,...){(void)fmt;}
@@ -18,6 +19,8 @@ static void *resolve(const char *name){
         if(!strcmp(name,"Render::ActualDrawCall"))return missing_actual?NULL:renderer_code+0x6c5d0;
         if(!strcmp(name,"Render::DrawVertexArray"))return renderer_code+0x6c690;
         if(!strcmp(name,"GameRenderer::RenderSceneUI"))return renderer_code+0xec90;
+        if(!strcmp(name,"GameRenderer::RenderSuspiciousAreas"))return renderer_code-0x1c90;
+        if(!strcmp(name,"Render::DrawClientSideBuffer"))return renderer_code+0x6c8f0;
     }
     if(!strcmp(name,"Render::DrawVertexArray"))return renderer_code+0x100;
     if(version>=113&&(!strcmp(name,"Render::ActualDrawCall")||!strcmp(name,"GameRenderer::RenderPaths")))return NULL;
@@ -29,7 +32,7 @@ static int32_t field(const char *type,const char *name){
     if(!strcmp(type,"sShaderProgram")&&!strcmp(name,"inModelMatrix"))return 0x10;
     return -1;
 }
-static DK2ML_Status create(void *p,DK2ML_PreFn pre,DK2ML_PostFn post,void *u){(void)p;(void)post;(void)u;if(pre==draw_pre)draw_hooks++;if(pre==trajectory_pre)trajectory_hooks++;return DK2ML_OK;}
+static DK2ML_Status create(void *p,DK2ML_PreFn pre,DK2ML_PostFn post,void *u){(void)p;(void)post;(void)u;if(pre==draw_pre)draw_hooks++;if(pre==trajectory_pre)trajectory_hooks++;if(pre==suspicion_pre)suspicion_hooks++;return DK2ML_OK;}
 static DK2ML_Status enable(void *p){(void)p;return DK2ML_OK;}
 static DK2ML_Status option(const DK2ML_Option *o){assert(o->type==DK2ML_OPTION_BOOL&&!strcmp(o->label,"Enable Going In Blind Extension"));saved_option=*o;options++;return DK2ML_OK;}
 int main(void){
@@ -93,7 +96,23 @@ int main(void){
     draw[0x7c]^=1;ui[0x1ef]^=1;
     assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0&&trajectory_hooks==0);
     ui[0x1ef]^=1;
-    assert(DK2ML_PluginInit(&a,NULL)==0&&options==1&&draw_hooks==1&&trajectory_hooks==1);
+    unsigned char *sus=renderer_code-0x1c90,*client=renderer_code+0x6c8f0;
+    const unsigned char sp[]={0x48,0x8b,0xc4,0x57,0x48,0x81,0xec,0xc0,0x01,0x00,0x00};
+    memcpy(sus,sp,sizeof sp);
+    ui[0x13a]=0xe8;rel=(int32_t)(sus-(ui+0x13a+5));memcpy(ui+0x13b,&rel,4);
+    sus[0x419]=0xe8;rel=(int32_t)(client-(sus+0x419+5));memcpy(sus+0x41a,&rel,4);
+    client[0x16e]=0xe8;rel=(int32_t)(actual-(client+0x16e+5));memcpy(client+0x16f,&rel,4);
+    sus[0x41a]^=1;
+    assert(DK2ML_PluginInit(&a,NULL)==0&&!suspicion_supported&&suspicion_hooks==0);
+    options=draw_hooks=trajectory_hooks=0;sus[0x41a]^=1;
+    assert(DK2ML_PluginInit(&a,NULL)==0&&options==1&&draw_hooks==1&&trajectory_hooks==1&&suspicion_supported&&suspicion_hooks==1);
+    DK2ML_Regs s0={0},s1={0};
+    assert(suspicion_scope==0);
+    assert(suspicion_pre(&s0,NULL)==DK2ML_CALL_ORIGINAL&&suspicion_scope==1);
+    assert(suspicion_pre(&s1,NULL)==DK2ML_CALL_ORIGINAL&&suspicion_scope==2);
+    suspicion_post(&s1,NULL);assert(suspicion_scope==1);
+    suspicion_post(&s0,NULL);assert(suspicion_scope==0);
+    puts("PASS suspicion renderer guard, optional fallback and nested scope");
     assert(separate_guarded_paths&&!inlined_paths&&trajectory_return==(uintptr_t)(call+5));
     DK2ML_Regs outer={0},inner={0};uint64_t stack[1]={trajectory_return},other[1]={trajectory_return+1};
     outer.stack=stack;inner.stack=other;fov_scope=1;

@@ -10,6 +10,7 @@ static int patch_kind(const char *path){
     if(!strcmp(name,"area_highlight.frag"))return 2;
     if(!strcmp(name,"unified.frag"))return 3;
     if(!strcmp(name,"downscaleUI.frag"))return 4;
+    if(!strcmp(name,"suspicion_zones.frag"))return 5;
     return -1;
 }
 static int patch_alpha(char *text,size_t length,size_t capacity,const char *flag,const char *marker){
@@ -26,6 +27,7 @@ static int patch_source(char *text,size_t length,size_t capacity,int kind){
     if(kind==1)return patch_alpha(text,length,capacity,"rakeLiveEnabled","RAKE_LIVE_FOV_V1");
     if(kind==2)return patch_alpha(text,length,capacity,"rakeLiveEnabled","RAKE_LIVE_AREA_V1");
     if(kind==4)return patch_alpha(text,length,capacity,"rakeLiveTrajectory","RAKE_LIVE_THROW_V1");
+    if(kind==5)return patch_alpha(text,length,capacity,"rakeLiveEnabled","RAKE_LIVE_SUSPICION_V1");
     if(kind!=3)return -1;
     /* Keep the shared diagnostic patch unchanged. Add a roof-only early exit
        locally, and commit both changes atomically. Unsupported variants keep

@@ -14,9 +14,14 @@ block = text[text.index('layout(std140)'):text.index('};')+2]+'\n'
 (root/'uniform_block.h').write_text('#pragma once\n#define RAKE_UNIFORM_BLOCK '+json.dumps(block)+'\n')
 fixtures=root/'fixtures'
 fixtures.mkdir(exist_ok=True)
+for stale in ('0-suspicion_zones.frag','1-suspicion_zones.frag','patched-0-suspicion_zones.frag'):
+    (fixtures/stale).unlink(missing_ok=True)
 records={}
-for name in ('fov_mask.vert','fov_mask_falloff.frag','area_highlight.frag','unified.frag','downscaleUI.frag'):
+for name in ('fov_mask.vert','fov_mask_falloff.frag','area_highlight.frag','unified.frag','downscaleUI.frag','suspicion_zones.frag'):
     sources=[game/'data/shaders'/name]
+    if name=='suspicion_zones.frag' and not sources[0].exists():
+        print('NOTE: native suspicion shader not supplied; exact shader validation remains pending')
+        continue
     mod=args.gib/'shaders'/name
     if mod.exists(): sources.append(mod)
     for i,source in enumerate(sources):

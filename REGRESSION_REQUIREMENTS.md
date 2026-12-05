@@ -35,3 +35,8 @@ Baseline: recovered local 0.9.4-dev (DK2 112/113), source commit 9c82f02216b59c8
 - Restored RenderPaths and ActualDrawCall; RenderSceneUI calls RenderPaths and the exact trajectory site in RenderPaths calls DrawVertexArray, which calls ActualDrawCall. Retain the lower-level draw interception for all render submissions, with a TLS caller guard across the vertex-array wrapper for grenade trajectory alone.
 - PDB: grenade texture 0x924, Texture.id 0, shader inModelMatrix 0x10. Native shader pair path.vert/downscaleUI.frag stored at 0x908. TextureManagerImpl vtable slot 0x28 Get and slot 0x88 Bind checked. Roof and shader-text entry arguments verified.
 - Exact new-build caller, texture and nested scope guards implemented; original 112/113/initial-114 paths retained. Pending independent Windows build/init and local graphics tests. No installation permitted until all gates pass.
+
+## Suspicion zone masking (114-B only)
+- Native audit run 47516803295 verified RenderSceneUI -> RenderSuspiciousAreas -> DrawClientSideBuffer -> ActualDrawCall and unified.vert / suspicion_zones.frag pairing. Visual hook scoped to dedicated renderer; unsupported native contract preserves old behavior.
+- Mask concealed zones using existing floor/roof and wall masks. Preserve visible zones, unrelated overlays, original gameplay, master enable/disable, frame transitions and all prior tests.
+- The archived shader fixture collection predates this feature and does not include suspicion_zones.frag. Synthetic patch coverage is not native shader validation. Require actual local shader patch/compile and in-game visual tests (including disable and re-enable) before release. Check shader blending and any early output paths; no gameplay hooks.
