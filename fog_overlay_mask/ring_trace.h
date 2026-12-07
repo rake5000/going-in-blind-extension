@@ -1,0 +1,114 @@
+#pragma once
+#include "../roof_fog_diagnostic/capture.h"
+static _Thread_local uintptr_t trace_vertex_return;
+static void trace_shader_program(GLuint program){
+    uintptr_t manager=0,table=0;uint32_t count=0;bool found=false;
+    if(batch_shader_manager_global&&batch_shader_read(batch_shader_manager_global,&manager,sizeof manager)&&manager&&
+       batch_shader_read((const void*)(manager+0x20040),&table,sizeof table)&&table&&
+       batch_shader_read((const void*)(manager+0x20048),&count,sizeof count)&&count<=4096){
+        for(uint32_t i=0;i<count;i++){
+            if(!batch_shader_records[i].fragment[0])continue;
+            uintptr_t obj=0;GLuint id=0;
+            if(batch_shader_read((const void*)(table+(uintptr_t)i*sizeof obj),&obj,sizeof obj)&&obj&&
+               batch_shader_read((const void*)obj,&id,sizeof id)&&id==program){
+                api->Log("GIB PIXEL shader program=%u handle=%u vertex=%s fragment=%s flags=%llx",program,i,batch_shader_records[i].vertex,batch_shader_records[i].fragment,(unsigned long long)batch_shader_records[i].flags);
+                found=true;
+            }
+        }
+    }
+    if(!found)api->Log("GIB PIXEL shader program=%u has no recorded native handle",program);
+    /* Driver source is an additional independent clue if shader objects are retained. */
+    void (APIENTRY *attached)(GLuint,GLsizei,GLsizei*,GLuint*)=(void*)wglGetProcAddress("glGetAttachedShaders");
+    void (APIENTRY *getiv)(GLuint,GLenum,GLint*)=(void*)wglGetProcAddress("glGetShaderiv");
+    void (APIENTRY *source)(GLuint,GLsizei,GLsizei*,char*)=(void*)wglGetProcAddress("glGetShaderSource");
+    if((uintptr_t)attached<=3||(intptr_t)attached==-1||(uintptr_t)getiv<=3||(intptr_t)getiv==-1||(uintptr_t)source<=3||(intptr_t)source==-1)return;
+    GLuint shaders[8]={0};GLsizei n=0;attached(program,8,&n,shaders);
+    for(GLsizei i=0;i<n;i++){
+        GLint type=0,len=0;getiv(shaders[i],0x8b4f,&type);if(type!=0x8b30)continue;
+        getiv(shaders[i],0x8b88,&len);if(len<=1||len>262144)continue;
+        char *buf=malloc((size_t)len);if(!buf)continue;
+        GLsizei written=0;source(shaders[i],len,&written,buf);
+        /* Export the actual fragment source once per changed draw into the log
+           as bounded lines. This is manual diagnostic output only. */
+        api->Log("GIB PIXEL fragment source program=%u length=%d",program,(int)written);
+        for(char *line=buf;written>0&&line<buf+written;){
+            char *end=memchr(line,'\n',(size_t)(buf+written-line));if(!end)end=buf+written;
+            size_t remaining=(size_t)(end-line);
+            while(remaining){int chunk=remaining>400?400:(int)remaining;api->Log("GIB PIXEL GLSL %.*s",chunk,line);line+=chunk;remaining-=(size_t)chunk;}
+            line=end<buf+written?end+1:end;
+        }
+        free(buf);
+    }
+}
+
+/* Manual one-pixel draw attribution. No readbacks on ordinary frames.
+   Sample the same default-framebuffer pixel before/after each native draw. */
+static struct {bool down,active;double u,v;unsigned draws,changes;const char *phase;uintptr_t base;} suspicion_trace;
+static uint64_t suspicion_trace_pixel(void){
+    if(!suspicion_trace.active||!capture_load())return 0;
+    GLint fb=0,view[4]={0};glGetIntegerv(L_DRAW_BINDING,&fb);glGetIntegerv(GL_VIEWPORT,view);
+    if(fb!=0||view[2]<=0||view[3]<=0)return 0;
+    int x=view[0]+(int)(suspicion_trace.u*view[2]);
+    int y=view[1]+(int)((1.0-suspicion_trace.v)*view[3]);
+    if(x>=view[0]+view[2])x=view[0]+view[2]-1;
+    if(y>=view[1]+view[3])y=view[1]+view[3]-1;
+    unsigned char rgba[4]={0};ReadState state;read_begin(&state,true);
+    glReadPixels(x,y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba);read_end(&state);
+    return 0x100000000ull|((uint64_t)rgba[0]<<24)|((uint64_t)rgba[1]<<16)|((uint64_t)rgba[2]<<8)|rgba[3];
+}
+static void suspicion_trace_phase(const char *phase){
+    if(!suspicion_trace.active)return;
+    suspicion_trace.phase=phase;uint64_t pixel=suspicion_trace_pixel();
+    if(pixel)api->Log("GIB PIXEL phase=%s rgba=%08x",phase,(unsigned)pixel);
+    else api->Log("GIB PIXEL phase=%s default framebuffer unavailable",phase);
+}
+static void suspicion_trace_start(void){
+    bool down=api&&api->IsGameFocused&&api->IsGameFocused()&&(GetAsyncKeyState(VK_CONTROL)&0x8000)&&(GetAsyncKeyState(VK_MENU)&0x8000)&&(GetAsyncKeyState(VK_F9)&0x8000);
+    if(down&&!suspicion_trace.down){
+        (void)write_bmp; /* shared capture header; no image export */
+        HWND w=WindowFromDC(wglGetCurrentDC());RECT rect;POINT point;
+        if(w&&GetClientRect(w,&rect)&&GetCursorPos(&point)&&ScreenToClient(w,&point)&&rect.right>0&&rect.bottom>0&&point.x>=0&&point.x<rect.right&&point.y>=0&&point.y<rect.bottom){
+            suspicion_trace.u=(point.x+.5)/rect.right;suspicion_trace.v=(point.y+.5)/rect.bottom;
+            suspicion_trace.active=true;suspicion_trace.draws=suspicion_trace.changes=0;
+            suspicion_trace.base=(uintptr_t)GetModuleHandleW(NULL);
+            api->Log("GIB PIXEL start cursor=%ld,%ld client=%ld,%ld",point.x,point.y,rect.right,rect.bottom);
+            suspicion_trace_phase("game-entry");
+        }else api->Log("GIB PIXEL unable to locate cursor within GL window");
+    }
+    suspicion_trace.down=down;
+}
+static void suspicion_trace_draw_pre(DK2ML_Regs *r){
+    r->scratch[1]=r->scratch[2]=r->scratch[3]=0;
+    if(!suspicion_trace.active||wall_replay)return;
+    uint64_t before=suspicion_trace_pixel();if(!before)return;
+    GLint program=0;glGetIntegerv(0x8b8d,&program);
+    GLint active=0,tex0=0;glGetIntegerv(0x84e0,&active);
+    if(live.loaded){lActiveTexture(0x84c0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&tex0);lActiveTexture((GLenum)active);}
+    r->scratch[1]=(uint32_t)tex0;
+    uintptr_t caller=r->stack?(uintptr_t)r->stack[0]:0;
+    r->scratch[2]=before|((uint64_t)(uint32_t)program<<33);
+    r->scratch[3]=caller>=suspicion_trace.base?caller-suspicion_trace.base:0;
+    suspicion_trace.draws++;
+}
+static void suspicion_trace_draw_post(DK2ML_Regs *r){
+    if(!suspicion_trace.active||!r->scratch[2])return;
+    uint64_t before=r->scratch[2]&0x1ffffffffull,after=suspicion_trace_pixel();
+    if(!after||(uint32_t)before==(uint32_t)after)return;
+    suspicion_trace.changes++;
+    if(suspicion_trace.changes<=512){
+        uintptr_t wrapper=trace_vertex_return>=suspicion_trace.base?trace_vertex_return-suspicion_trace.base:0;
+        GLuint program=(GLuint)(r->scratch[2]>>33);
+        api->Log("GIB PIXEL draw=%u phase=%s caller-rva=0x%llx vertex-parent-rva=0x%llx program=%u texture0=%u rgba=%08x->%08x scopes=%u/%u/%u",
+            suspicion_trace.draws,suspicion_trace.phase,(unsigned long long)r->scratch[3],(unsigned long long)wrapper,program,(unsigned)r->scratch[1],(unsigned)before,(unsigned)after,area_scope,fov_scope,suspicion_scope);
+        if(program&&suspicion_trace.changes<=16)trace_shader_program(program);
+    }
+}
+static int suspicion_trace_game_pre(DK2ML_Regs *r,void *u){
+    (void)r;(void)u;suspicion_trace_start();return DK2ML_CALL_ORIGINAL;
+}
+static void suspicion_trace_game_post(DK2ML_Regs *r,void *u){
+    (void)r;(void)u;if(!suspicion_trace.active)return;
+    suspicion_trace_phase("game-exit");
+    api->Log("GIB PIXEL end draws=%u changes=%u",suspicion_trace.draws,suspicion_trace.changes);
+    suspicion_trace.active=false;
+}

@@ -60,3 +60,6 @@ User confirmed all seven in-game regression checks for 0.9.12-dev (concealed/rev
 
 ## 0.9.13 release
 User confirmed the cleaned 0.9.13-dev candidate works in game after local installation. Promote that exact implementation to 0.9.13; only the native manifest version, startup version string and this release record change. Build and validate the release DLL locally before Workshop publication. No CI builds or external build artifacts are required.
+
+## 0.9.14-dev grenade ring diagnostic (not a release)
+Restore the previously tested manual Ctrl+Alt+F9 single-pixel draw attribution from cf7bf29 on top of 0.9.13, reusing the production shader handle registry. Report texture unit 0 ID, shader and native caller for changed draws. No new masking behavior, no shader edits, no sound radius changes; no readbacks on ordinary frames. Remove diagnostic before release. Local compilation and in-game trace required; no CI.
