@@ -1,6 +1,8 @@
 #pragma once
 #include "../roof_fog_diagnostic/capture.h"
 static _Thread_local uintptr_t trace_vertex_return;
+static GLuint trace_unknown_programs[16];
+static unsigned trace_unknown_count;
 static void trace_shader_program(GLuint program){
     uintptr_t manager=0,table=0;uint32_t count=0;bool found=false;
     if(batch_shader_manager_global&&batch_shader_read(batch_shader_manager_global,&manager,sizeof manager)&&manager&&
@@ -16,7 +18,11 @@ static void trace_shader_program(GLuint program){
             }
         }
     }
-    if(!found)api->Log("GIB PIXEL shader program=%u has no recorded native handle",program);
+    if(found)return;
+    api->Log("GIB PIXEL shader program=%u has no recorded native handle",program);
+    for(unsigned i=0;i<trace_unknown_count;i++)if(trace_unknown_programs[i]==program)return;
+    if(trace_unknown_count>=16)return;
+    trace_unknown_programs[trace_unknown_count++]=program;
     /* Driver source is an additional independent clue if shader objects are retained. */
     void (APIENTRY *attached)(GLuint,GLsizei,GLsizei*,GLuint*)=(void*)wglGetProcAddress("glGetAttachedShaders");
     void (APIENTRY *getiv)(GLuint,GLenum,GLint*)=(void*)wglGetProcAddress("glGetShaderiv");
@@ -69,7 +75,7 @@ static void suspicion_trace_start(void){
         HWND w=WindowFromDC(wglGetCurrentDC());RECT rect;POINT point;
         if(w&&GetClientRect(w,&rect)&&GetCursorPos(&point)&&ScreenToClient(w,&point)&&rect.right>0&&rect.bottom>0&&point.x>=0&&point.x<rect.right&&point.y>=0&&point.y<rect.bottom){
             suspicion_trace.u=(point.x+.5)/rect.right;suspicion_trace.v=(point.y+.5)/rect.bottom;
-            suspicion_trace.active=true;suspicion_trace.draws=suspicion_trace.changes=0;
+            suspicion_trace.active=true;suspicion_trace.draws=suspicion_trace.changes=0;trace_unknown_count=0;
             suspicion_trace.base=(uintptr_t)GetModuleHandleW(NULL);
             api->Log("GIB PIXEL start cursor=%ld,%ld client=%ld,%ld",point.x,point.y,rect.right,rect.bottom);
             suspicion_trace_phase("game-entry");
@@ -100,7 +106,7 @@ static void suspicion_trace_draw_post(DK2ML_Regs *r){
         GLuint program=(GLuint)(r->scratch[2]>>33);
         api->Log("GIB PIXEL draw=%u phase=%s caller-rva=0x%llx vertex-parent-rva=0x%llx program=%u texture0=%u rgba=%08x->%08x scopes=%u/%u/%u",
             suspicion_trace.draws,suspicion_trace.phase,(unsigned long long)r->scratch[3],(unsigned long long)wrapper,program,(unsigned)r->scratch[1],(unsigned)before,(unsigned)after,area_scope,fov_scope,suspicion_scope);
-        if(program&&suspicion_trace.changes<=16)trace_shader_program(program);
+        if(program)trace_shader_program(program);
     }
 }
 static int suspicion_trace_game_pre(DK2ML_Regs *r,void *u){
