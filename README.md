@@ -6,4 +6,4 @@ On Windows, run `./build.ps1 -GameFolder <DK2 folder> -GoingInBlindFolder <local
 
 The base game and Going In Blind assets are supplied by the local installations. Generated fixtures and binaries are ignored by Git. The bundled Modloader SDK header carries its MIT notice in enemy_autopause/sdk/LICENSE.
 
-Build and validate locally; do not trigger GitHub Actions. Use the pinned standalone local installer in the development workspace. The plugin filename and settings identity match existing installs.
+Build and validate locally; do not trigger GitHub Actions. Use the unified local installer (`Update DK2 Mods.cmd -Module GIB`) in the development workspace; `dev` is the development branch and `main` contains validated releases. The plugin filename and settings identity match existing installs.

@@ -126,6 +126,20 @@ int main(void){
     trajectory_post(&outer,NULL);assert(!trajectory_caller);
     fov_scope=0;trajectory_pre(&outer,NULL);assert(!trajectory_caller);trajectory_post(&outer,NULL);
     puts("PASS 27084057 separated draw chain and nested caller-scope guard");
+    // The ring guard is optional: absent call bytes leave the shared shader untouched.
+    assert(!grenade_ring_return);
+    unsigned char *ring_call=renderer_code+0x1d225;
+    ring_call[0]=0xe8;rel=(int32_t)(draw-(ring_call+5));memcpy(ring_call+1,&rel,4);
+    assert(configure_renderer(114)&&grenade_ring_return==(uintptr_t)(ring_call+5));
+    ring_call[1]^=1;assert(configure_renderer(114)&&!grenade_ring_return);ring_call[1]^=1;
+    assert(configure_renderer(114)&&grenade_ring_return==(uintptr_t)(ring_call+5));
+    uint64_t ring_stack[]={grenade_ring_return},sound_stack[]={(uintptr_t)renderer_code+0x2b44d};
+    DK2ML_Regs ring_outer={0},ring_inner={0};ring_outer.stack=ring_stack;ring_inner.stack=sound_stack;
+    area_scope=1;trajectory_pre(&ring_outer,NULL);assert(grenade_ring_caller);
+    trajectory_pre(&ring_inner,NULL);assert(!grenade_ring_caller);trajectory_post(&ring_inner,NULL);assert(grenade_ring_caller);
+    trajectory_post(&ring_outer,NULL);assert(!grenade_ring_caller);
+    area_scope=0;trajectory_pre(&ring_outer,NULL);assert(!grenade_ring_caller);trajectory_post(&ring_outer,NULL);
+    puts("PASS grenade ring requires exact parent caller and area scope; nested sound draw excluded");
     // Real 114-B batch contract, shader-handle discrimination and scope restoration.
     unsigned char *batch_code=renderer_code-0xd00,*blend_code=renderer_code+0xded0;
     memcpy(batch_code,(const unsigned char[]){0x89,0x54,0x24,0x10,0x48,0x81,0xec,0x88,0,0,0},11);

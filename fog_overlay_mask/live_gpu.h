@@ -32,12 +32,12 @@ static struct {
 } live;
 /* Locations are cached only for the current frame. Shader-source changes
    invalidate them too; no persistent assumptions about reused GL names. */
-enum {U_COVERAGE,U_ENABLED,U_TRAJECTORY,U_MASK,U_WALL_READY,U_WALL_MASK,U_ROOF,U_BATCH_SUSPICION,U_COUNT};
+enum {U_COVERAGE,U_ENABLED,U_TRAJECTORY,U_MASK,U_WALL_READY,U_WALL_MASK,U_ROOF,U_BATCH_SUSPICION,U_GRENADE_RING,U_COUNT};
 static struct {GLuint program;GLint location[U_COUNT];unsigned known;} location_cache[128];
 static unsigned location_queries,location_hits;
 static void live_locations_reset(void){memset(location_cache,0,sizeof location_cache);}
 static GLint live_location(GLuint program,unsigned which){
-    static const char *names[]={"rakeCoverageProbe","rakeLiveEnabled","rakeLiveTrajectory","rakeLiveMask","rakeWallReady","rakeWallMask","rakeRoofOnly","rakeBatchSuspicion"};
+    static const char *names[]={"rakeCoverageProbe","rakeLiveEnabled","rakeLiveTrajectory","rakeLiveMask","rakeWallReady","rakeWallMask","rakeRoofOnly","rakeBatchSuspicion","rakeGrenadeRing"};
     unsigned start=(program*2654435761u)%128;
     for(unsigned i=0;i<128;i++){unsigned at=(start+i)%128;if(location_cache[at].program&&location_cache[at].program!=program)continue;
         location_cache[at].program=program;if(!(location_cache[at].known&(1u<<which))){location_cache[at].location[which]=lGetUniformLocation(program,names[which]);location_cache[at].known|=1u<<which;location_queries++;}else location_hits++;
@@ -162,7 +162,7 @@ static void live_draw_after(LiveDraw *s){
     if(!s->changed)return;lUniform1i(s->uniform,0);glDrawBuffer(L_COLOR);lColorMaski(7,s->mask[0],s->mask[1],s->mask[2],s->mask[3]);lBlendFuncSeparatei(7,(GLenum)s->src,(GLenum)s->dst,(GLenum)s->srca,(GLenum)s->dsta);lBlendEquationSeparatei(7,(GLenum)s->eq,(GLenum)s->eqa);if(s->blend)lEnablei(GL_BLEND,7);else lDisablei(GL_BLEND,7);s->changed=false;
 }
 static void live_sample_before(LiveConsumer *s,bool enabled,const char *flag){
-    memset(s,0,sizeof *s);if(!live_load())return;GLint program;glGetIntegerv(0x8b8d,&program);if(!program)return;GLint uniform=live_location((GLuint)program,!strcmp(flag,"rakeLiveTrajectory")?U_TRAJECTORY:(!strcmp(flag,"rakeBatchSuspicion")?U_BATCH_SUSPICION:U_ENABLED));if(uniform<0)return;
+    memset(s,0,sizeof *s);if(!live_load())return;GLint program;glGetIntegerv(0x8b8d,&program);if(!program)return;GLint uniform=live_location((GLuint)program,!strcmp(flag,"rakeLiveTrajectory")?U_TRAJECTORY:(!strcmp(flag,"rakeBatchSuspicion")?U_BATCH_SUSPICION:(!strcmp(flag,"rakeGrenadeRing")?U_GRENADE_RING:U_ENABLED)));if(uniform<0)return;
     GLint view[4],fb;glGetIntegerv(GL_VIEWPORT,view);glGetIntegerv(L_DRAW_BINDING,&fb);bool ready=enabled&&live.ready&&fb==0&&!memcmp(view,live.view,sizeof view);lUniform1i(uniform,ready?1:0);if(!ready)return;
     s->uniform=uniform;lUniform1i(live_location((GLuint)program,U_MASK),23);glGetIntegerv(0x84e0,&s->active);lActiveTexture(0x84c0+23);glGetIntegerv(GL_TEXTURE_BINDING_2D,&s->binding);lGetIntegeri_v(0x8919,23,&s->sampler);lBindSampler(23,0);glBindTexture(GL_TEXTURE_2D,live_primary_mask?live_primary_mask:live.mask);lActiveTexture((GLenum)s->active);s->changed=true;
     s->wall_uniform=live_location((GLuint)program,U_WALL_READY);

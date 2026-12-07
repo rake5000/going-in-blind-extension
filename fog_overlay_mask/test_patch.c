@@ -41,6 +41,17 @@ int main(void){
  assert(patch_source(sus,sz,sizeof sus,5)==sz);
  if(real_shader){FILE *out=fopen("fixtures/patched-0-suspicion_zones.frag","wb");assert(out);assert(fwrite(sus,1,(size_t)sz,out)==(size_t)sz);fclose(out);}
  puts("PASS suspicion zone shader selection, mask, capacity and idempotency");
+ char ring[65536]="#version 140\nout vec4 outFragColor0;\nvoid main(){outFragColor0=vec4(1.0);}\n";
+ FILE *rf=fopen("fixtures/0-sound_circle.frag","rb");
+ if(rf){size_t n=fread(ring,1,sizeof ring-1,rf);fclose(rf);ring[n]=0;}
+ else puts("NOTE native ring fixture absent: synthetic patch test only");
+ size_t rn=strlen(ring);memcpy(original,ring,rn+1);
+ assert(patch_kind("data/shaders/sound_circle.frag")==6);
+ assert(patch_source(ring,rn,rn+1,6)<0&&!strcmp(ring,original));
+ int rs=patch_source(ring,rn,sizeof ring,6);
+ assert(rs>(int)rn&&strstr(ring,"RAKE_LIVE_GRENADE_RING_V1")&&strstr(ring,"if (rakeGrenadeRing != 0)")&&strstr(ring,"rakeWallMask")&&!strstr(ring,"rakeLiveEnabled"));
+ assert(patch_source(ring,rs,sizeof ring,6)==rs);
+ puts("PASS shared circle shader: independent opt-in, mask, capacity and idempotency");
  assert(patch_kind("data/shaders/area_highlight.frag")==2);assert(patch_kind("data/shaders/fov_mask.vert")==-1);assert(patch_kind("data/shaders/path.vert")==-1);assert(patch_kind("data/shaders/unified.frag")==3);
  char bad[128]="void main(){}";assert(patch_source(bad,strlen(bad),sizeof bad,1)<0);puts("PASS area shader masked; path and FOV vertex shaders unchanged");return 0;
 }
