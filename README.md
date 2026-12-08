@@ -1,6 +1,6 @@
 # Rake5000 Going In Blind Extension
 
-A native Door Kickers 2 Modloader plugin that extends Going In Blind by hiding field-of-view fill, grenade areas, and grenade throw trajectories over concealed interiors. On the guarded 1.14-B build it also masks suspicion zones. Supports Door Kickers 2 builds 112, 113 and 114 with Modloader API 3; suspicion masking requires the verified 114-B native renderer. The extension's setting is available in Modloader.
+A native Door Kickers 2 Modloader plugin that extends Going In Blind by hiding field-of-view fill, grenade areas, and grenade throw trajectories over concealed interiors. On the guarded 1.14-B build it also masks suspicion zones and grenade effect radius rings in concealed areas while preserving normal sound radius rings. Supports Door Kickers 2 builds 112, 113 and 114 with Modloader API 3; suspicion and grenade ring masking require the verified 114-B native renderer. The extension's setting is available in Modloader.
 
 On Windows, run `./build.ps1 -GameFolder <DK2 folder> -GoingInBlindFolder <local Going In Blind mod folder>` with Zig and Python on PATH. Use `-Zig` or `-Python` to select an executable. The build reads local assets to generate its shader input and regression fixtures. It produces `build/Rake5000FogOverlayMask.dll` and runs shader and OpenGL tests. Pass `-Symtest` with the Modloader SDK tool path for offline plugin validation.
 
