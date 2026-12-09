@@ -12,6 +12,7 @@ L_PROC(void,DrawBuffers,(GLsizei,const GLenum*));L_PROC(void,ClearBufferfv,(GLen
 L_PROC(void,BlitFramebuffer,(GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLint,GLbitfield,GLenum));
 L_PROC(void,GetFramebufferAttachmentParameteriv,(GLenum,GLenum,GLenum,GLint*));
 L_PROC(void,GetFramebufferParameteriv,(GLenum,GLenum,GLint*));L_PROC(void,FramebufferParameteri,(GLenum,GLenum,GLint));
+L_PROC(const GLubyte*,GetStringi,(GLenum,GLuint));
 L_PROC(void,GetMultisamplefv,(GLenum,GLuint,GLfloat*));L_PROC(void,FramebufferSampleLocationsfvARB,(GLenum,GLuint,GLsizei,const GLfloat*));
 L_PROC(GLint,GetUniformLocation,(GLuint,const char*));L_PROC(void,Uniform1i,(GLint,GLint));
 L_PROC(void,GetUniformfv,(GLuint,GLint,GLfloat*));L_PROC(void,GetUniformiv,(GLuint,GLint,GLint*));
@@ -24,6 +25,7 @@ L_PROC(void,ActiveTexture,(GLenum));L_PROC(void,BindSampler,(GLuint,GLuint));L_P
 enum {L_DRAW=0x8ca9,L_READ=0x8ca8,L_DRAW_BINDING=0x8ca6,L_READ_BINDING=0x8caa,L_COLOR=0x8ce0,L_MASK=0x8ce7,L_MS=0x9100};
 static struct {
     HGLRC context;bool loaded,observed,phase,valid,ready,broken,direct_mode,ui_observed;
+    bool sample_locations_checked,sample_locations_supported,sample_locations_rejected,roof_aligned;
     GLint observed_fb,ui_fb,observed_view[4],view[4],samples,depth,stencil,format,draw_buffer;
     GLuint mirror,resolve,color,ds,mask,mask_ms;int width,height,allocated_width,allocated_height,allocated_samples,allocated_format,allocated_depth,allocated_stencil;
     GLfloat allocated_positions[32][2],positions[32][2];
@@ -56,11 +58,33 @@ static bool live_load(void){
     live_primary_mask=0;
     live_locations_reset();
 #define L_LOAD(name) do{l##name=(void*)wglGetProcAddress("gl" #name);if((uintptr_t)l##name<=3||(intptr_t)l##name==-1)return false;}while(0)
-    L_LOAD(BindFramebuffer);L_LOAD(GenFramebuffers);L_LOAD(FramebufferTexture2D);L_LOAD(FramebufferRenderbuffer);L_LOAD(CheckFramebufferStatus);L_LOAD(GenRenderbuffers);L_LOAD(BindRenderbuffer);L_LOAD(RenderbufferStorage);L_LOAD(RenderbufferStorageMultisample);L_LOAD(TexImage2DMultisample);L_LOAD(DrawBuffers);L_LOAD(ClearBufferfv);L_LOAD(BlitFramebuffer);L_LOAD(GetFramebufferAttachmentParameteriv);L_LOAD(GetFramebufferParameteriv);L_LOAD(FramebufferParameteri);L_LOAD(GetMultisamplefv);L_LOAD(GetUniformLocation);L_LOAD(Uniform1i);L_LOAD(GetUniformfv);L_LOAD(GetUniformiv);L_LOAD(UniformMatrix3x4fv);L_LOAD(GetIntegeri_v);L_LOAD(GetBooleani_v);L_LOAD(IsEnabledi);L_LOAD(Enablei);L_LOAD(Disablei);L_LOAD(BlendFuncSeparatei);L_LOAD(BlendEquationSeparatei);L_LOAD(ColorMaski);L_LOAD(ActiveTexture);L_LOAD(BindSampler);L_LOAD(BindBuffer);
+    L_LOAD(BindFramebuffer);L_LOAD(GenFramebuffers);L_LOAD(FramebufferTexture2D);L_LOAD(FramebufferRenderbuffer);L_LOAD(CheckFramebufferStatus);L_LOAD(GenRenderbuffers);L_LOAD(BindRenderbuffer);L_LOAD(RenderbufferStorage);L_LOAD(RenderbufferStorageMultisample);L_LOAD(TexImage2DMultisample);L_LOAD(DrawBuffers);L_LOAD(ClearBufferfv);L_LOAD(BlitFramebuffer);L_LOAD(GetFramebufferAttachmentParameteriv);L_LOAD(GetStringi);L_LOAD(GetMultisamplefv);L_LOAD(GetUniformLocation);L_LOAD(Uniform1i);L_LOAD(GetUniformfv);L_LOAD(GetUniformiv);L_LOAD(UniformMatrix3x4fv);L_LOAD(GetIntegeri_v);L_LOAD(GetBooleani_v);L_LOAD(IsEnabledi);L_LOAD(Enablei);L_LOAD(Disablei);L_LOAD(BlendFuncSeparatei);L_LOAD(BlendEquationSeparatei);L_LOAD(ColorMaski);L_LOAD(ActiveTexture);L_LOAD(BindSampler);L_LOAD(BindBuffer);
 #undef L_LOAD
+    /* Optional on the shipping roof-only route. The historical scene-copy
+       route still requires exact programmable sample alignment for MSAA. */
+    lGetFramebufferParameteriv=(void*)wglGetProcAddress("glGetFramebufferParameteriv");
+    if((uintptr_t)lGetFramebufferParameteriv<=3||(intptr_t)lGetFramebufferParameteriv==-1)lGetFramebufferParameteriv=NULL;
+    lFramebufferParameteri=(void*)wglGetProcAddress("glFramebufferParameteri");
+    if((uintptr_t)lFramebufferParameteri<=3||(intptr_t)lFramebufferParameteri==-1)lFramebufferParameteri=NULL;
+    lFramebufferSampleLocationsfvARB=NULL;
     GLint targets,units;glGetIntegerv(0x8824,&targets);glGetIntegerv(0x8872,&units);live.loaded=targets>=8&&units>=24;return live.loaded;
 }
 static GLenum live_errors(unsigned *count){GLenum first=0;for(int i=0;i<16;i++){GLenum e=glGetError();if(!e)break;if(!first)first=e;(*count)++;}return first;}
+/* Check the advertised extension as well as the dispatch entry points.
+   Some drivers expose an address even when the extension is unsupported. */
+static bool live_sample_locations_available(void){
+    if(!live.sample_locations_checked){
+        live.sample_locations_checked=true;
+        lFramebufferSampleLocationsfvARB=(void*)wglGetProcAddress("glFramebufferSampleLocationsfvARB");
+        if((uintptr_t)lFramebufferSampleLocationsfvARB<=3||(intptr_t)lFramebufferSampleLocationsfvARB==-1)lFramebufferSampleLocationsfvARB=NULL;
+        if(lFramebufferSampleLocationsfvARB&&lGetFramebufferParameteriv&&lFramebufferParameteri){
+            GLint count=0;glGetIntegerv(0x821d,&count);
+            for(GLint i=0;i<count;i++){const GLubyte *name=lGetStringi(GL_EXTENSIONS,(GLuint)i);if(name&&!strcmp((const char*)name,"GL_ARB_sample_locations")){live.sample_locations_supported=true;break;}}
+        }
+        if(!live.sample_locations_supported)lFramebufferSampleLocationsfvARB=NULL;
+    }
+    return live.sample_locations_supported;
+}
 static void live_observe(void){if(live_load()){glGetIntegerv(L_DRAW_BINDING,&live.observed_fb);glGetIntegerv(GL_VIEWPORT,live.observed_view);live.observed=true;}}
 /* Direct mode observes the actual native roof target, not the previous UI pass.
    FXAA and other offscreen rendering can use different scene and UI FBOs. */
@@ -126,8 +150,7 @@ static bool live_phase_begin(bool reset){
     else {live.failure=3;return false;}
     GLfloat positions[32][2]={{0}};
     if(live.samples){
-        lFramebufferSampleLocationsfvARB=(void*)wglGetProcAddress("glFramebufferSampleLocationsfvARB");
-        if((uintptr_t)lFramebufferSampleLocationsfvARB<=3||(intptr_t)lFramebufferSampleLocationsfvARB==-1){live.failure=4;return false;}
+        if(!live_sample_locations_available()){live.failure=4;return false;}
         GLint programmed,grid;lGetFramebufferParameteriv(L_DRAW,0x9342,&programmed);lGetFramebufferParameteriv(L_DRAW,0x9343,&grid);if(programmed&&grid){live.failure=4;return false;}
         for(GLint i=0;i<live.samples;i++)lGetMultisamplefv(programmed?0x9341:0x8e50,(GLuint)i,positions[i]);
     }

@@ -340,6 +340,27 @@ int main(int argc,char **argv){
     performance.direct_roofs=false;qUseProgram(p);assert(solid_pre(&solid,NULL)==DK2ML_CALL_ORIGINAL&&solid.scratch[0]);scene(p);solid_post(&solid,NULL);assert(live_finish()&&!live_primary_mask&&live.allocated_width==width/2&&live.allocated_height==height/2);
     glViewport(0,0,width,height);live_observe();qUseProgram(p);assert(solid_pre(&solid,NULL)==DK2ML_CALL_ORIGINAL&&solid.scratch[0]);scene(p);solid_post(&solid,NULL);assert(live_finish()&&live.allocated_width==width&&live.allocated_height==height);api=NULL;force_seen=false;
     assert(glGetError()==GL_NO_ERROR);puts("PASS direct roof mode: floor/roof union, zero scene transfers, one MSAA mask resolve, unchanged full-frame color/depth/stencil, all consumers/walking/disable/exploration/export, fresh-mask guard and resized return to surface mode");
+    /* On the same MSAA context force the standard route, including the
+       transition from the existing aligned framebuffer at the same size. */
+    if(msaa){
+        api=&probe_api;performance.direct_roofs=true;enable_setting.value=true;force_seen=false;
+        for(int mode=0;mode<3;mode++){
+            roof_force_standard_samples=mode==1;
+            solid_pre(&solid,NULL);qUseProgram(mock_roof_program);roofs_pre(&roof_regs,NULL);roofs_post(&roof_regs,NULL);solid_post(&solid,NULL);
+            assert(wall_roofs.valid&&live.roof_aligned==(mode!=1)&&wall_roofs.programmed==(mode!=1));
+            assert(roof_direct_finish()&&live.copies==1);
+            GLint bound;glGetIntegerv(L_DRAW_BINDING,&bound);assert(bound==0);
+            lBindFramebuffer(L_DRAW,wall_roofs.target);GLint programmed=0;lGetFramebufferParameteriv(L_DRAW,0x9342,&programmed);assert((programmed!=0)==(mode!=1));lBindFramebuffer(L_DRAW,0);
+            lBindFramebuffer(L_READ,wall_roofs.resolve);glReadBuffer(L_COLOR);glReadPixels(0,0,8,4,GL_RED,GL_UNSIGNED_BYTE,wall_pixels);lBindFramebuffer(L_READ,(GLuint)read);
+            for(int y=0;y<4;y++)for(int x=0;x<8;x++)assert(wall_pixels[y*8+x]==((x==1||x==4)&&y==1?255:0));
+            qUseProgram(fov_program);glDisable(GL_DEPTH_TEST);glDisable(GL_STENCIL_TEST);glDisable(GL_SCISSOR_TEST);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            ui_pre(&solid,NULL);glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);fov_scope=1;draw(false,1);fov_scope=0;ui_post(&solid,NULL);
+            glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);assert(!output[(1*8+1)*4+2]&&!output[(1*8+4)*4+2]&&output[(1*8+2)*4+2]>200);
+            assert(glGetError()==GL_NO_ERROR);
+        }
+        roof_force_standard_samples=false;performance.direct_roofs=false;api=NULL;live_observe();
+        puts("PASS MSAA standard sample fallback, same-size aligned/standard/aligned transitions, resolve and FOV masking");
+    }
     /* Non-MSAA offscreen scene and postprocess/UI targets. Exercise the
        production roof hook without a previous UI observation, then verify
        same-target and distinct-target consumers and rejection of other FBOs. */

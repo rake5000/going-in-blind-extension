@@ -7,11 +7,15 @@ static _Thread_local bool wall_replay;
 static struct {
     HGLRC context;GLuint target,resolve,texture,multisample;
     int width,height,samples;GLfloat positions[32][2];
-    bool attempted,valid,fast_used;unsigned passes,errors;GLenum error;
+    bool attempted,valid,fast_used,programmed;unsigned passes,errors;GLenum error;
 } wall_roofs;
-static void wall_reset(void){wall_roofs.attempted=wall_roofs.valid=false;live_wall_ready=false;live_primary_mask=0;}
+static void wall_reset(void){wall_roofs.attempted=wall_roofs.valid=false;live.roof_aligned=false;live_wall_ready=false;live_primary_mask=0;}
 /* Prepare the native scene route without allocating/copying scene color or
    depth/stencil, whether the game renders to the window or an offscreen FBO. */
+#ifdef FOG_MASK_TEST
+/* Force the production standard route on an ARB-capable regression GPU. */
+static bool roof_force_standard_samples;
+#endif
 static bool roof_direct_prepare(void){
     if(!live_load()||!live.observed||live.phase)return false;
     GLenum entry=live_errors(&live.entry_errors);if(entry)live.entry_error=entry;
@@ -19,24 +23,45 @@ static bool roof_direct_prepare(void){
     if(fb!=live.observed_fb||memcmp(view,live.observed_view,sizeof view)||view[0]||view[1]||view[2]<=0||view[3]<=0||view[2]>16384||view[3]>16384){live.failure=1;return false;}
     glGetIntegerv(0x80a9,&live.samples);if(live.samples>32){live.failure=2;return false;}
     memcpy(live.view,view,sizeof view);live.width=view[2];live.height=view[3];memset(live.positions,0,sizeof live.positions);
-    if(live.samples){
-        lFramebufferSampleLocationsfvARB=(void*)wglGetProcAddress("glFramebufferSampleLocationsfvARB");if((uintptr_t)lFramebufferSampleLocationsfvARB<=3||(intptr_t)lFramebufferSampleLocationsfvARB==-1){live.failure=4;return false;}
-        GLint programmed,grid;lGetFramebufferParameteriv(L_DRAW,0x9342,&programmed);lGetFramebufferParameteriv(L_DRAW,0x9343,&grid);if(programmed&&grid){live.failure=4;return false;}
-        for(GLint i=0;i<live.samples;i++)lGetMultisamplefv(programmed?0x9341:0x8e50,(GLuint)i,live.positions[i]);
+    live.roof_aligned=false;
+    /* The isolated roof mask does not copy native color/depth/stencil samples.
+       A standard fixed-location MSAA texture is sufficient when exact native
+       sample positions cannot be reproduced. Only subpixel edges may differ. */
+    if(live.samples&&!live.sample_locations_rejected&&live_sample_locations_available()
+#ifdef FOG_MASK_TEST
+       &&!roof_force_standard_samples
+#endif
+    ){
+        GLint programmed=0,grid=0;lGetFramebufferParameteriv(L_DRAW,0x9342,&programmed);lGetFramebufferParameteriv(L_DRAW,0x9343,&grid);
+        if(!(programmed&&grid)){
+            for(GLint i=0;i<live.samples;i++)lGetMultisamplefv(programmed?0x9341:0x8e50,(GLuint)i,live.positions[i]);
+            live.roof_aligned=true;
+        }
+        GLenum error=live_errors(&live.entry_errors);
+        if(error){live.entry_error=error;live.roof_aligned=false;live.sample_locations_rejected=true;}
+        if(!live.roof_aligned)memset(live.positions,0,sizeof live.positions);
     }
     return true;
 }
 static bool wall_allocate(void){
+    bool aligned=live.samples&&(!live.direct_mode||live.roof_aligned);
     if(wall_roofs.context!=live.context){memset(&wall_roofs,0,sizeof wall_roofs);wall_roofs.context=live.context;wall_roofs.attempted=true;}
-    if(wall_roofs.texture&&wall_roofs.width==live.width&&wall_roofs.height==live.height&&wall_roofs.samples==live.samples&&!memcmp(wall_roofs.positions,live.positions,sizeof wall_roofs.positions))return true;
+    if(wall_roofs.texture&&wall_roofs.width==live.width&&wall_roofs.height==live.height&&wall_roofs.samples==live.samples&&wall_roofs.programmed==aligned&&!memcmp(wall_roofs.positions,live.positions,sizeof wall_roofs.positions))return true;
+    /* Invalidate the cache before allocation so a failed attempt cannot reuse it. */
+    wall_roofs.width=0;
     GLint target,binding,ms_binding,unpack;glGetIntegerv(L_DRAW_BINDING,&target);glGetIntegerv(GL_TEXTURE_BINDING_2D,&binding);glGetIntegerv(0x9104,&ms_binding);glGetIntegerv(0x88ef,&unpack);lBindBuffer(0x88ec,0);
     if(!wall_roofs.target)lGenFramebuffers(1,&wall_roofs.target);if(!wall_roofs.resolve)lGenFramebuffers(1,&wall_roofs.resolve);
     if(!wall_roofs.texture)glGenTextures(1,&wall_roofs.texture);if(!wall_roofs.multisample)glGenTextures(1,&wall_roofs.multisample);
     glBindTexture(GL_TEXTURE_2D,wall_roofs.texture);glTexImage2D(GL_TEXTURE_2D,0,0x8229,live.width,live.height,0,GL_RED,GL_UNSIGNED_BYTE,NULL);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,0x812f);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,0x812f);
     lBindFramebuffer(L_DRAW,wall_roofs.resolve);lFramebufferTexture2D(L_DRAW,L_COLOR,GL_TEXTURE_2D,wall_roofs.texture,0);glDrawBuffer(L_COLOR);bool ok=lCheckFramebufferStatus(L_DRAW)==0x8cd5;
     lBindFramebuffer(L_DRAW,wall_roofs.target);
-    if(live.samples){glBindTexture(L_MS,wall_roofs.multisample);lTexImage2DMultisample(L_MS,live.samples,0x8229,live.width,live.height,GL_TRUE);lFramebufferTexture2D(L_DRAW,L_MASK,L_MS,wall_roofs.multisample,0);lFramebufferSampleLocationsfvARB(L_DRAW,0,live.samples,&live.positions[0][0]);lFramebufferParameteri(L_DRAW,0x9343,GL_FALSE);lFramebufferParameteri(L_DRAW,0x9342,GL_TRUE);}
-    else lFramebufferTexture2D(L_DRAW,L_MASK,GL_TEXTURE_2D,wall_roofs.texture,0);
+    if(live.samples){
+        glBindTexture(L_MS,wall_roofs.multisample);lTexImage2DMultisample(L_MS,live.samples,0x8229,live.width,live.height,GL_TRUE);lFramebufferTexture2D(L_DRAW,L_MASK,L_MS,wall_roofs.multisample,0);
+        if(aligned){lFramebufferSampleLocationsfvARB(L_DRAW,0,live.samples,&live.positions[0][0]);lFramebufferParameteri(L_DRAW,0x9343,GL_FALSE);lFramebufferParameteri(L_DRAW,0x9342,GL_TRUE);wall_roofs.programmed=true;}
+    }else lFramebufferTexture2D(L_DRAW,L_MASK,GL_TEXTURE_2D,wall_roofs.texture,0);
+    /* Clear our own prior programmable state when switching routes. On a
+       driver without the extension this flag is never set. */
+    if(!aligned&&wall_roofs.programmed){lFramebufferParameteri(L_DRAW,0x9342,GL_FALSE);wall_roofs.programmed=false;}
     GLenum buffers[8]={GL_NONE,GL_NONE,GL_NONE,GL_NONE,GL_NONE,GL_NONE,GL_NONE,L_MASK};lDrawBuffers(8,buffers);ok=(lCheckFramebufferStatus(L_DRAW)==0x8cd5)&&ok;
     GLenum error=live_errors(&wall_roofs.errors);if(error)wall_roofs.error=error;
     lBindFramebuffer(L_DRAW,(GLuint)target);glBindTexture(GL_TEXTURE_2D,(GLuint)binding);glBindTexture(L_MS,(GLuint)ms_binding);lBindBuffer(0x88ec,(GLuint)unpack);
@@ -50,7 +75,14 @@ static void wall_capture(void *shader){
     GLint current,model,program,probe,vao;glGetIntegerv(L_DRAW_BINDING,&current);if((GLuint)current!=(live.direct_mode?(GLuint)live.observed_fb:live.mirror))return;glGetIntegerv(0x8b8d,&current);memcpy(&program,shader,4);memcpy(&model,(const char*)shader+0x10,4);
     glGetIntegerv(0x85b5,&vao);/* The audited helper returns with VAO/cache zero. */
     if(current!=program||model<0||vao!=0)return;
-    probe=live_location((GLuint)program,U_COVERAGE);if(probe<0||!wall_allocate())return;
+    probe=live_location((GLuint)program,U_COVERAGE);if(probe<0)return;
+    if(!wall_allocate()){
+        if(!live.direct_mode||!live.roof_aligned){live.failure=5;return;}
+        /* A driver can advertise the extension but reject our programmed FBO.
+           Retry once with standard locations and remember this for the context. */
+        live.roof_aligned=false;live.sample_locations_rejected=true;memset(live.positions,0,sizeof live.positions);
+        if(!wall_allocate()){live.failure=5;return;}
+    }
     GLfloat matrix[12];GLint old_probe;lGetUniformfv((GLuint)program,model,matrix);lGetUniformiv((GLuint)program,probe,&old_probe);
     LiveDraw state={0};lGetBooleani_v(GL_COLOR_WRITEMASK,7,state.mask);state.blend=lIsEnabledi(GL_BLEND,7);lGetIntegeri_v(0x80c9,7,&state.src);lGetIntegeri_v(0x80c8,7,&state.dst);lGetIntegeri_v(0x80cb,7,&state.srca);lGetIntegeri_v(0x80ca,7,&state.dsta);lGetIntegeri_v(0x8009,7,&state.eq);lGetIntegeri_v(0x883d,7,&state.eqa);
     GLboolean depth=glIsEnabled(GL_DEPTH_TEST),stencil=glIsEnabled(GL_STENCIL_TEST),scissor=glIsEnabled(GL_SCISSOR_TEST);
