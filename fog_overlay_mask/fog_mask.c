@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.15","Rake5000","",114);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.16-dev","Rake5000","",114);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -43,8 +43,8 @@ static void source_post(DK2ML_Regs *r,void *u){
     if(n>0){live_locations_reset();r->rax=(unsigned)n;if(!patched[kind]++)api->Log("GIB live coverage: patched %s before shader source CRC",(const char*)(uintptr_t)r->scratch[0]);}
 }
 static int solid_pre(DK2ML_Regs *r,void *u){
-    (void)u;r->scratch[0]=0;perf_frame(enable_setting.value);live_locations_reset();wall_reset();live.valid=live.ready=false;
-    if(FOM_DIRECT_MODE&&enable_setting.value){if(live_load()){live.direct_mode=true;live.phases=live.copies=live.draws=live.skipped=live.unexpected=0;live.failure=0;}}
+    (void)u;r->scratch[0]=0;perf_frame(enable_setting.value);live_locations_reset();wall_reset();live.valid=live.ready=false;live.ui_observed=false;
+    if(FOM_DIRECT_MODE&&enable_setting.value){if(live_load()){live.direct_mode=true;live.observed=false;live.phases=live.copies=live.draws=live.skipped=live.unexpected=0;live.failure=0;}}
     else {live.direct_mode=false;if(enable_setting.value&&live_phase_begin(true))r->scratch[0]=1;}
     return DK2ML_CALL_ORIGINAL;
 }
@@ -120,12 +120,12 @@ static int draw_pre(DK2ML_Regs *r,void *u){
 static void draw_post(DK2ML_Regs *r,void *u){(void)u;if(r->scratch[0]){LONGLONG cpu=perf_cpu_begin();unsigned i=(unsigned)r->scratch[0]-1;live_consumer_after(&calls[i].consumer);live_draw_after(&calls[i].record);call_depth--;perf_cpu_add(cpu,P_UI);}}
 static int ui_pre(DK2ML_Regs *r,void *u){
     if(inlined_paths)paths_pre(r,u);
-    live_observe();if(!enable_setting.value){live.ready=false;perf_ui=perf_begin(P_UI);return DK2ML_CALL_ORIGINAL;}
+    if(live.direct_mode)live_observe_ui();else live_observe();if(!enable_setting.value){live.ready=false;perf_ui=perf_begin(P_UI);return DK2ML_CALL_ORIGINAL;}
     if(live.direct_mode?(live.ready||roof_direct_finish()):live_finish()){
         if(!live.direct_mode)wall_finish();
         if(reports<2)api->Log("Official roof mask: mode=%s ready=%d fast-used=%d captures=%u errors=%u last=0x%x",live.direct_mode?"floor-plus-roof":"wall-supplement",live.direct_mode?live.ready:live_wall_ready,wall_roofs.fast_used,wall_roofs.passes,wall_roofs.errors,wall_roofs.error);
-        if(reports++<2)api->Log("GIB mask ready: mode=%s %dx%d samples=%d phases=%u copies=%u GIB surface draws=%u skipped-blend=%u; no CPU image readback",live.direct_mode?"roof-direct":"surface",live.width,live.height,live.samples,live.phases,live.copies,live.draws,live.skipped);
-    }else if(live.failure&&live.failure!=last_failure){last_failure=live.failure;api->Log("Live GIB mask unavailable: reason=%d broken=%d samples=%d depth=%d stencil=%d format=0x%x entry-error=0x%x scene-error=0x%x copy-error=0x%x alloc-error=0x%x unexpected=%u. Original FOV retained.",live.failure,live.broken,live.samples,live.depth,live.stencil,live.format,live.entry_error,live.scene_error,live.copy_error,live.allocation_error,live.unexpected);}
+        if(reports++<2)api->Log("GIB mask ready: mode=%s %dx%d samples=%d scene-fbo=%d ui-fbo=%d phases=%u copies=%u GIB surface draws=%u skipped-blend=%u; no CPU image readback",live.direct_mode?"roof-direct":"surface",live.width,live.height,live.samples,live.observed_fb,live.direct_mode?live.ui_fb:live.observed_fb,live.phases,live.copies,live.draws,live.skipped);
+    }else if(live.failure&&live.failure!=last_failure){last_failure=live.failure;api->Log("Live GIB mask unavailable: reason=%d broken=%d samples=%d scene-fbo=%d ui-fbo=%d depth=%d stencil=%d format=0x%x entry-error=0x%x scene-error=0x%x copy-error=0x%x alloc-error=0x%x unexpected=%u. Original FOV retained.",live.failure,live.broken,live.samples,live.observed_fb,live.direct_mode?live.ui_fb:live.observed_fb,live.depth,live.stencil,live.format,live.entry_error,live.scene_error,live.copy_error,live.allocation_error,live.unexpected);}
     const GLenum errors[]={live.entry_error,live.scene_error,live.copy_error,live.allocation_error};
     if(memcmp(errors,reported_errors,sizeof errors)!=0){
         memcpy(reported_errors,errors,sizeof errors);
@@ -298,5 +298,5 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
     }
     api->Log("GIB batch suspicion masking %s",batch_suspicion_supported?"enabled":"unsupported");
     api->Log("GIB grenade ring masking %s",grenade_ring_return?"enabled":"unsupported");
-    api->Log("Ready 0.9.15 Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));return 0;
+    api->Log("Ready 0.9.16-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));return 0;
 }

@@ -10,13 +10,13 @@ static struct {
     bool attempted,valid,fast_used;unsigned passes,errors;GLenum error;
 } wall_roofs;
 static void wall_reset(void){wall_roofs.attempted=wall_roofs.valid=false;live_wall_ready=false;live_primary_mask=0;}
-/* Prepare the native window route without allocating/copying scene color or
-   depth/stencil. Only the small mask framebuffer is used in direct mode. */
+/* Prepare the native scene route without allocating/copying scene color or
+   depth/stencil, whether the game renders to the window or an offscreen FBO. */
 static bool roof_direct_prepare(void){
     if(!live_load()||!live.observed||live.phase)return false;
     GLenum entry=live_errors(&live.entry_errors);if(entry)live.entry_error=entry;
     GLint fb,view[4];glGetIntegerv(L_DRAW_BINDING,&fb);glGetIntegerv(GL_VIEWPORT,view);
-    if(fb!=0||fb!=live.observed_fb||memcmp(view,live.observed_view,sizeof view)||view[0]||view[1]||view[2]<=0||view[3]<=0||view[2]>16384||view[3]>16384){live.failure=1;return false;}
+    if(fb!=live.observed_fb||memcmp(view,live.observed_view,sizeof view)||view[0]||view[1]||view[2]<=0||view[3]<=0||view[2]>16384||view[3]>16384){live.failure=1;return false;}
     glGetIntegerv(0x80a9,&live.samples);if(live.samples>32){live.failure=2;return false;}
     memcpy(live.view,view,sizeof view);live.width=view[2];live.height=view[3];memset(live.positions,0,sizeof live.positions);
     if(live.samples){
@@ -47,7 +47,7 @@ static void wall_capture(void *shader){
     if((!live.direct_mode&&(!live.phase||!live.valid))||wall_roofs.attempted||!shader||!wall_render_roofs)return;
     wall_roofs.attempted=true;
     if(live.direct_mode&&!roof_direct_prepare())return;
-    GLint current,model,program,probe,vao;glGetIntegerv(L_DRAW_BINDING,&current);if((GLuint)current!=(live.direct_mode?0:live.mirror))return;glGetIntegerv(0x8b8d,&current);memcpy(&program,shader,4);memcpy(&model,(const char*)shader+0x10,4);
+    GLint current,model,program,probe,vao;glGetIntegerv(L_DRAW_BINDING,&current);if((GLuint)current!=(live.direct_mode?(GLuint)live.observed_fb:live.mirror))return;glGetIntegerv(0x8b8d,&current);memcpy(&program,shader,4);memcpy(&model,(const char*)shader+0x10,4);
     glGetIntegerv(0x85b5,&vao);/* The audited helper returns with VAO/cache zero. */
     if(current!=program||model<0||vao!=0)return;
     probe=live_location((GLuint)program,U_COVERAGE);if(probe<0||!wall_allocate())return;
@@ -76,6 +76,8 @@ static bool roof_direct_finish(void){
     live_primary_mask=wall_roofs.texture;live.valid=live.ready=true;return true;
 }
 static int roofs_pre(DK2ML_Regs *r,void *u){
-    (void)u;r->scratch[0]=!wall_replay&&enable_setting.value&&(live.phase||live.direct_mode)&&(r->rcx&255)==1&&(unsigned)r->rdx==2?r->r8:0;return DK2ML_CALL_ORIGINAL;
+    (void)u;r->scratch[0]=!wall_replay&&enable_setting.value&&(live.phase||live.direct_mode)&&(r->rcx&255)==1&&(unsigned)r->rdx==2?r->r8:0;
+    if(r->scratch[0]&&live.direct_mode&&!wall_roofs.attempted)live_observe();
+    return DK2ML_CALL_ORIGINAL;
 }
 static void roofs_post(DK2ML_Regs *r,void *u){(void)u;if(r->scratch[0])wall_capture((void*)(uintptr_t)r->scratch[0]);}

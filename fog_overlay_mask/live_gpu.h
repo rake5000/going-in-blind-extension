@@ -23,8 +23,8 @@ L_PROC(void,ColorMaski,(GLuint,GLboolean,GLboolean,GLboolean,GLboolean));
 L_PROC(void,ActiveTexture,(GLenum));L_PROC(void,BindSampler,(GLuint,GLuint));L_PROC(void,BindBuffer,(GLenum,GLuint));
 enum {L_DRAW=0x8ca9,L_READ=0x8ca8,L_DRAW_BINDING=0x8ca6,L_READ_BINDING=0x8caa,L_COLOR=0x8ce0,L_MASK=0x8ce7,L_MS=0x9100};
 static struct {
-    HGLRC context;bool loaded,observed,phase,valid,ready,broken,direct_mode;
-    GLint observed_fb,observed_view[4],view[4],samples,depth,stencil,format,draw_buffer;
+    HGLRC context;bool loaded,observed,phase,valid,ready,broken,direct_mode,ui_observed;
+    GLint observed_fb,ui_fb,observed_view[4],view[4],samples,depth,stencil,format,draw_buffer;
     GLuint mirror,resolve,color,ds,mask,mask_ms;int width,height,allocated_width,allocated_height,allocated_samples,allocated_format,allocated_depth,allocated_stencil;
     GLfloat allocated_positions[32][2],positions[32][2];
     unsigned phases,copies,draws,skipped,unexpected,entry_errors,scene_errors,copy_errors,allocation_errors;
@@ -62,6 +62,9 @@ static bool live_load(void){
 }
 static GLenum live_errors(unsigned *count){GLenum first=0;for(int i=0;i<16;i++){GLenum e=glGetError();if(!e)break;if(!first)first=e;(*count)++;}return first;}
 static void live_observe(void){if(live_load()){glGetIntegerv(L_DRAW_BINDING,&live.observed_fb);glGetIntegerv(GL_VIEWPORT,live.observed_view);live.observed=true;}}
+/* Direct mode observes the actual native roof target, not the previous UI pass.
+   FXAA and other offscreen rendering can use different scene and UI FBOs. */
+static void live_observe_ui(void){if(live_load()){glGetIntegerv(L_DRAW_BINDING,&live.ui_fb);live.ui_observed=true;}}
 /* Raw same-format copies: no scissor or sRGB conversion; restore both states,
    both framebuffer bindings and the source framebuffer's read-buffer selector. */
 static bool live_copy(GLuint source,GLenum read_buffer,GLuint destination,GLbitfield bits){
@@ -163,7 +166,10 @@ static void live_draw_after(LiveDraw *s){
 }
 static void live_sample_before(LiveConsumer *s,bool enabled,const char *flag){
     memset(s,0,sizeof *s);if(!live_load())return;GLint program;glGetIntegerv(0x8b8d,&program);if(!program)return;GLint uniform=live_location((GLuint)program,!strcmp(flag,"rakeLiveTrajectory")?U_TRAJECTORY:(!strcmp(flag,"rakeBatchSuspicion")?U_BATCH_SUSPICION:(!strcmp(flag,"rakeGrenadeRing")?U_GRENADE_RING:U_ENABLED)));if(uniform<0)return;
-    GLint view[4],fb;glGetIntegerv(GL_VIEWPORT,view);glGetIntegerv(L_DRAW_BINDING,&fb);bool ready=enabled&&live.ready&&fb==0&&!memcmp(view,live.view,sizeof view);lUniform1i(uniform,ready?1:0);if(!ready)return;
+    GLint view[4],fb;glGetIntegerv(GL_VIEWPORT,view);glGetIntegerv(L_DRAW_BINDING,&fb);/* Blend consumers belong to the scene pass; UI consumers belong to the
+       explicitly observed native UI pass (or the scene before UI begins). */
+    GLint target=live.direct_mode?((!strcmp(flag,"rakeBatchSuspicion")||!live.ui_observed)?live.observed_fb:live.ui_fb):0;
+    bool ready=enabled&&live.ready&&(!live.direct_mode||live.observed)&&fb==target&&!memcmp(view,live.view,sizeof view);lUniform1i(uniform,ready?1:0);if(!ready)return;
     s->uniform=uniform;lUniform1i(live_location((GLuint)program,U_MASK),23);glGetIntegerv(0x84e0,&s->active);lActiveTexture(0x84c0+23);glGetIntegerv(GL_TEXTURE_BINDING_2D,&s->binding);lGetIntegeri_v(0x8919,23,&s->sampler);lBindSampler(23,0);glBindTexture(GL_TEXTURE_2D,live_primary_mask?live_primary_mask:live.mask);lActiveTexture((GLenum)s->active);s->changed=true;
     s->wall_uniform=live_location((GLuint)program,U_WALL_READY);
     if(s->wall_uniform>=0){lUniform1i(s->wall_uniform,live_wall_ready?1:0);if(live_wall_ready){lUniform1i(live_location((GLuint)program,U_WALL_MASK),22);lActiveTexture(0x84c0+22);glGetIntegerv(GL_TEXTURE_BINDING_2D,&s->wall_binding);lGetIntegeri_v(0x8919,22,&s->wall_sampler);lBindSampler(22,0);glBindTexture(GL_TEXTURE_2D,live_wall_texture);lActiveTexture((GLenum)s->active);s->wall=true;}}

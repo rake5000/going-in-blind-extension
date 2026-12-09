@@ -340,6 +340,47 @@ int main(int argc,char **argv){
     performance.direct_roofs=false;qUseProgram(p);assert(solid_pre(&solid,NULL)==DK2ML_CALL_ORIGINAL&&solid.scratch[0]);scene(p);solid_post(&solid,NULL);assert(live_finish()&&!live_primary_mask&&live.allocated_width==width/2&&live.allocated_height==height/2);
     glViewport(0,0,width,height);live_observe();qUseProgram(p);assert(solid_pre(&solid,NULL)==DK2ML_CALL_ORIGINAL&&solid.scratch[0]);scene(p);solid_post(&solid,NULL);assert(live_finish()&&live.allocated_width==width&&live.allocated_height==height);api=NULL;force_seen=false;
     assert(glGetError()==GL_NO_ERROR);puts("PASS direct roof mode: floor/roof union, zero scene transfers, one MSAA mask resolve, unchanged full-frame color/depth/stencil, all consumers/walking/disable/exploration/export, fresh-mask guard and resized return to surface mode");
+    /* Non-MSAA offscreen scene and postprocess/UI targets. Exercise the
+       production roof hook without a previous UI observation, then verify
+       same-target and distinct-target consumers and rejection of other FBOs. */
+    if(!msaa){
+        GLuint targets[3],textures[3];GLint original_read,original_draw,original_texture;
+        glGetIntegerv(L_READ_BINDING,&original_read);glGetIntegerv(L_DRAW_BINDING,&original_draw);glGetIntegerv(GL_TEXTURE_BINDING_2D,&original_texture);
+        lGenFramebuffers(3,targets);glGenTextures(3,textures);
+        for(int i=0;i<3;i++){
+            glBindTexture(GL_TEXTURE_2D,textures[i]);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,NULL);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+            lBindFramebuffer(L_DRAW,targets[i]);lFramebufferTexture2D(L_DRAW,L_COLOR,GL_TEXTURE_2D,textures[i],0);glDrawBuffer(L_COLOR);assert(lCheckFramebufferStatus(L_DRAW)==0x8cd5);
+        }
+        glBindTexture(GL_TEXTURE_2D,(GLuint)original_texture);
+        lBindFramebuffer(L_DRAW,targets[0]);lBindFramebuffer(L_READ,targets[0]);glReadBuffer(L_COLOR);
+        glViewport(0,0,width,height);glDisable(GL_SCISSOR_TEST);glDisable(GL_DEPTH_TEST);glDisable(GL_STENCIL_TEST);
+        glClearColor(.2f,.3f,.4f,1);glClear(GL_COLOR_BUFFER_BIT);glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,reference);
+        performance.direct_roofs=true;api=&probe_api;force_seen=false;enable_setting.value=true;
+        solid_pre(&solid,NULL);assert(!live.observed&&!live.ready&&!live.ui_observed);
+        qUseProgram(mock_roof_program);roofs_pre(&roof_regs,NULL);roofs_post(&roof_regs,NULL);solid_post(&solid,NULL);
+        assert(wall_roofs.valid&&live.observed_fb==(GLint)targets[0]&&live.samples==0);
+        GLint bound;glGetIntegerv(L_DRAW_BINDING,&bound);assert(bound==(GLint)targets[0]);glGetIntegerv(L_READ_BINDING,&bound);assert(bound==(GLint)targets[0]);
+        glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,actual);assert(!memcmp(reference,actual,8*4*4));
+        qUseProgram(batch_program);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+        LiveConsumer consumer={0};batch_suspicion_consumer(&consumer);assert(consumer.changed&&live.ready&&live.copies==0);live_consumer_after(&consumer);
+        qUseProgram(fov_program);
+        for(int i=0;i<2;i++){
+            lBindFramebuffer(L_DRAW,targets[i]);lBindFramebuffer(L_READ,targets[i]);glReadBuffer(L_COLOR);
+            ui_pre(&solid,NULL);assert(live.ready&&live.ui_observed&&live.ui_fb==(GLint)targets[i]);
+            glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);fov_scope=1;draw(false,1);fov_scope=0;
+            glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);assert(!output[(1*8+1)*4+2]&&!output[(1*8+4)*4+2]&&output[(1*8+2)*4+2]>200);
+            ui_post(&solid,NULL);
+        }
+        lBindFramebuffer(L_DRAW,targets[2]);live_consumer_before(&consumer,true);assert(!consumer.changed);
+        lBindFramebuffer(L_DRAW,targets[1]);glViewport(0,0,width/2,height);live_consumer_before(&consumer,true);assert(!consumer.changed);
+        glViewport(0,0,width,height);qUseProgram(batch_program);batch_suspicion_consumer(&consumer);assert(!consumer.changed);
+        lBindFramebuffer(L_DRAW,targets[0]);solid_pre(&solid,NULL);assert(!live.ready&&!live.ui_observed&&!live.observed&&!wall_roofs.valid);
+        qUseProgram(mock_roof_program);roofs_pre(&roof_regs,NULL);lBindFramebuffer(L_DRAW,targets[1]);roofs_post(&roof_regs,NULL);assert(!wall_roofs.valid&&!roof_direct_finish());
+        lBindFramebuffer(L_READ,(GLuint)original_read);lBindFramebuffer(L_DRAW,(GLuint)original_draw);
+        performance.direct_roofs=false;api=NULL;live_observe();
+        assert(glGetError()==GL_NO_ERROR);puts("PASS offscreen non-MSAA scene/UI targets, native FBO restoration, hidden/revealed pixels, unexpected target and viewport guards, fresh-mask reset");
+    }
     performance.enabled=true;performance.frames=0;perf_frame(true);assert(performance.active>=0);int perf_slot=performance.active;
     int token=perf_begin(P_ROOF);assert(token>=0);draw(false,1);perf_end(token);perf_submit();
     void (APIENTRY *saved_available)(GLuint,GLenum,GLint*)=pGetQueryObjectiv;real_perf_get=pGetQueryObjectui64v;pGetQueryObjectiv=perf_unavailable;pGetQueryObjectui64v=perf_count_read;
