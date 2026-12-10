@@ -10,6 +10,11 @@ static uint32_t version=112;
 static unsigned draw_hooks;
 static bool bad_texture_offset,new_114,missing_actual;
 static unsigned trajectory_hooks,suspicion_hooks;
+static const unsigned char *existing_hook;
+static unsigned probe_count;
+static bool original_ok;
+static DK2ML_Status probe_existing(void *p){probe_count++;return p==existing_hook?DK2ML_OK:DK2ML_ERROR;}
+static bool mock_original(const unsigned char *entry,uintptr_t rva,const unsigned char *prefix,size_t n){(void)entry;(void)prefix;return original_ok&&n==11&&(rva==0x16fa50||rva==0x13c680);}
 static const wchar_t *config_dir(void){return L"offline-release-config\\";}
 static uint32_t game_version(void){return version;}
 static void silent_log(const char *fmt,...){(void)fmt;}
@@ -39,7 +44,7 @@ int main(void){
     assert(FOM_DIRECT_MODE&&FOM_FAST_ROOF);assert(perf_begin(P_ROOF)==-1&&perf_cpu_begin()==0);
     CreateDirectoryW(config_dir(),NULL);const wchar_t *path=L"offline-release-config\\settings.ini";
     assert(WritePrivateProfileStringW(L"Performance",L"DirectRoofMask",L"0",path));assert(WritePrivateProfileStringW(L"Performance",L"FastWallMask",L"0",path));assert(WritePrivateProfileStringW(L"Performance",L"RecordTimings",L"1",path));assert(WritePrivateProfileStringW(L"Module",L"Enabled",L"0",path));
-    DK2ML_API a={0};a.GetConfigDir=config_dir;a.GetGameVersion=game_version;a.Log=silent_log;a.ResolveSymbol=resolve;a.GetFieldOffset=field;a.CreateSafeHook=create;a.EnableHook=enable;a.AddOption=option;
+    DK2ML_API a={0};a.GetConfigDir=config_dir;a.GetGameVersion=game_version;a.Log=silent_log;a.ResolveSymbol=resolve;a.GetFieldOffset=field;a.CreateSafeHook=create;a.EnableHook=enable;a.DisableHook=probe_existing;a.AddOption=option;
     assert(DK2ML_PluginInit(&a,NULL)==0&&options==1&&draw_hooks==1&&!enable_setting.value&&FOM_DIRECT_MODE&&FOM_FAST_ROOF);
     *(bool*)saved_option.value=true;saved_option.onChange(&saved_option,saved_option.user);assert(GetPrivateProfileIntW(L"Module",L"Enabled",0,path)==1);
     *(bool*)saved_option.value=false;saved_option.onChange(&saved_option,saved_option.user);assert(GetPrivateProfileIntW(L"Module",L"Enabled",1,path)==0);
@@ -96,6 +101,18 @@ int main(void){
     draw[0x7c]^=1;ui[0x1ef]^=1;
     assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0&&trajectory_hooks==0);
     ui[0x1ef]^=1;
+    // Existing safe hook accepted only with original entry and live suffix.
+    original_prefix_matches=mock_original;original_ok=true;
+    unsigned char jump[]={0xe9,0x11,0x22,0x33,0x44};
+    memcpy(paths,jump,sizeof jump);
+    assert(!configure_renderer(114)&&probe_count==1);
+    existing_hook=paths;original_ok=false;
+    assert(!configure_renderer(114)&&probe_count==1);
+    original_ok=true;paths[5]^=1;
+    assert(!configure_renderer(114)&&probe_count==1);paths[5]^=1;
+    assert(configure_renderer(114)&&probe_count==2);
+    paths[0xe0f]^=1;assert(!configure_renderer(114));paths[0xe0f]^=1;
+    memcpy(paths,pp,sizeof pp);existing_hook=NULL;
     unsigned char *sus=renderer_code-0x1c90,*client=renderer_code+0x6c8f0;
     const unsigned char sp[]={0x48,0x8b,0xc4,0x57,0x48,0x81,0xec,0xc0,0x01,0x00,0x00};
     memcpy(sus,sp,sizeof sp);
@@ -150,6 +167,23 @@ int main(void){
     memcpy(blend_code+0x78a,(const unsigned char[]){0xba,1,0,0,0},5);
     blend_code[0x78f]=0xe8;rel=(int32_t)(batch_code-(blend_code+0x794));memcpy(blend_code+0x790,&rel,4);
     assert(batch_suspicion_contract(renderer_code,batch_code,blend_code,draw));
+    unsigned char bp[11];memcpy(bp,batch_code,sizeof bp);
+    memcpy(batch_code,jump,sizeof jump);existing_hook=NULL;
+    assert(!batch_suspicion_contract(renderer_code,batch_code,blend_code,draw));
+    existing_hook=batch_code;original_ok=false;
+    assert(!batch_suspicion_contract(renderer_code,batch_code,blend_code,draw));
+    original_ok=true;batch_code[5]^=1;
+    assert(!batch_suspicion_contract(renderer_code,batch_code,blend_code,draw));batch_code[5]^=1;
+    assert(batch_suspicion_contract(renderer_code,batch_code,blend_code,draw));
+    batch_code[0x19d]^=1;assert(!batch_suspicion_contract(renderer_code,batch_code,blend_code,draw));batch_code[0x19d]^=1;
+    memcpy(batch_code,bp,sizeof bp);existing_hook=NULL;
+    original_prefix_matches=pristine_image_prefix_matches;
+    // Exercise the real read-only image mapping on this test executable.
+    const unsigned char *self=(const unsigned char*)GetModuleHandleW(NULL);
+    unsigned char mz[2]={0x4d,0x5a};
+    assert(pristine_image_prefix_matches(self,0,mz,sizeof mz));
+    mz[1]^=1;assert(!pristine_image_prefix_matches(self,0,mz,sizeof mz));
+    puts("PASS existing safe-hook entry fallback and rejection of unknown/mismatched code");
     batch_code[0x1a1]^=1;assert(!batch_suspicion_contract(renderer_code,batch_code,blend_code,draw));batch_code[0x1a1]^=1;
     blend_code[0x78b]^=1;assert(!batch_suspicion_contract(renderer_code,batch_code,blend_code,draw));blend_code[0x78b]^=1;
     batch_code[0x47d]^=1;assert(!batch_suspicion_contract(renderer_code,batch_code,blend_code,draw));batch_code[0x47d]^=1;
