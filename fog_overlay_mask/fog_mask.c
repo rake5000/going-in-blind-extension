@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.17","Rake5000","",114);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.18-dev","Rake5000","",114);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -148,13 +148,68 @@ static bool direct_call(const unsigned char *call,const void *target){
     memcpy(&displacement,call+1,sizeof displacement);
     return call+5+displacement==target;
 }
+/* A loader-owned MinHook entry jump replaces five bytes. Only use this
+   fallback for audited 114-B entries, before registering our callbacks.
+   Keep every interior/caller guard on the live image. Never unhook a mod. */
+static bool gib_read_exact(const void *src,void *dst,size_t n){
+    SIZE_T got=0;
+    return ReadProcessMemory(GetCurrentProcess(),src,dst,n,&got)&&got==n;
+}
+static bool gib_image_header(const unsigned char *base,IMAGE_NT_HEADERS64 *nt){
+    IMAGE_DOS_HEADER dos;
+    return gib_read_exact(base,&dos,sizeof dos)&&dos.e_magic==IMAGE_DOS_SIGNATURE&&
+        dos.e_lfanew>0&&dos.e_lfanew<0x100000&&
+        gib_read_exact(base+dos.e_lfanew,nt,sizeof *nt)&&nt->Signature==IMAGE_NT_SIGNATURE&&
+        nt->FileHeader.Machine==IMAGE_FILE_MACHINE_AMD64&&
+        nt->FileHeader.SizeOfOptionalHeader==sizeof(IMAGE_OPTIONAL_HEADER64)&&
+        nt->OptionalHeader.Magic==IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+}
+static bool pristine_image_prefix_matches(const unsigned char *entry,uintptr_t rva,const unsigned char *expected,size_t n){
+    HMODULE exe=GetModuleHandleW(NULL);
+    const unsigned char *base=(const unsigned char*)exe;
+    IMAGE_NT_HEADERS64 live,disk;
+    unsigned char bytes[32];
+    if(!base||n>sizeof bytes||(uintptr_t)entry<(uintptr_t)base||
+       (uintptr_t)entry-(uintptr_t)base!=rva||!gib_image_header(base,&live)||
+       rva>=live.OptionalHeader.SizeOfImage||n>live.OptionalHeader.SizeOfImage-rva)return false;
+    wchar_t path[32768];
+    DWORD len=GetModuleFileNameW(exe,path,(DWORD)(sizeof path/sizeof *path));
+    if(!len||len>=sizeof path/sizeof *path)return false;
+    HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,NULL,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,NULL);
+    if(file==INVALID_HANDLE_VALUE)return false;
+#ifdef SEC_IMAGE_NO_EXECUTE
+    HANDLE mapping=CreateFileMappingW(file,NULL,PAGE_READONLY|SEC_IMAGE_NO_EXECUTE,0,0,NULL);
+#else
+    HANDLE mapping=CreateFileMappingW(file,NULL,PAGE_READONLY|SEC_IMAGE,0,0,NULL);
+#endif
+    const unsigned char *view=mapping?MapViewOfFile(mapping,FILE_MAP_READ,0,0,0):NULL;
+    bool ok=view&&gib_image_header(view,&disk)&&!memcmp(&live,&disk,sizeof live)&&
+        gib_read_exact(view+rva,bytes,n)&&!memcmp(bytes,expected,n);
+    if(view)UnmapViewOfFile(view);
+    if(mapping)CloseHandle(mapping);
+    CloseHandle(file);
+    return ok;
+}
+static bool (*original_prefix_matches)(const unsigned char*,uintptr_t,const unsigned char*,size_t)=pristine_image_prefix_matches;
+static bool entry_prefix_matches(const char *name,const unsigned char *entry,uintptr_t rva,const unsigned char *expected,size_t n){
+    if(!entry)return false;
+    if(!memcmp(entry,expected,n))return true;
+    if(n<=5||entry[0]!=0xe9||memcmp(entry+5,expected+5,n-5)||
+       !api->DisableHook||!original_prefix_matches(entry,rva,expected,n))return false;
+    /* API 3 returns an error for an unknown safe-hook target. At this point
+       GIBe has no callbacks on it, so DisableHook leaves other owners alone.
+       Verified against Modloader v2.0.2 SafeHook_SetEnabled. */
+    if(api->DisableHook((void*)entry)!=DK2ML_OK)return false;
+    api->Log("GIB native guard: verified original entry and existing safe hook on %s",name);
+    return true;
+}
 static bool batch_suspicion_contract(const unsigned char *unified,const unsigned char *batch,const unsigned char *blend,const unsigned char *draw){
     const unsigned char prefix[]={0x89,0x54,0x24,0x10,0x48,0x81,0xec,0x88,0,0,0};
     const unsigned char handle[]={0x41,0x0f,0xb7,0x4f,0x08};
     const unsigned char context[]={0x41,0x83,0x7f,0x18,0x00,0x45,0x8b,0x4f,0x1c,0x41,0x8b,0x4f,0x14,0x0f,0x95,0xc2,0x89,0x44,0x24,0x28,0x44,0x89,0x44,0x24,0x20,0x45,0x33,0xc0};
     const unsigned char pass[]={0xba,0x01,0,0,0};
     return unified&&batch&&blend&&draw&&(uintptr_t)batch+0xd00==(uintptr_t)unified&&
-        (uintptr_t)blend-(uintptr_t)unified==0xded0&&!memcmp(batch,prefix,sizeof prefix)&&
+        (uintptr_t)blend-(uintptr_t)unified==0xded0&&entry_prefix_matches("RenderObjectsBatches",batch,0x13c680,prefix,sizeof prefix)&&
         !memcmp(batch+0x19d,handle,sizeof handle)&&!memcmp(batch+0x47c-sizeof context,context,sizeof context)&&
         !memcmp(blend+0x78f-sizeof pass,pass,sizeof pass)&&direct_call(blend+0x78f,batch)&&direct_call(batch+0x47c,draw);
 }
@@ -189,7 +244,7 @@ static bool configure_renderer(uint32_t version){
                (uintptr_t)actual-(uintptr_t)unified!=0x6c5d0||
                (uintptr_t)draw-(uintptr_t)unified!=0x6c690||
                (uintptr_t)ui-(uintptr_t)unified!=0xec90||
-               memcmp(paths,paths_prefix,sizeof paths_prefix)||
+               !entry_prefix_matches("GameRenderer::RenderPaths",paths,0x16fa50,paths_prefix,sizeof paths_prefix)||
                memcmp(actual,actual_prefix,sizeof actual_prefix)||
                !direct_call(ui+0x1ee,paths)||
                !direct_call(draw+0x7b,actual))return false;
@@ -298,5 +353,5 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
     }
     api->Log("GIB batch suspicion masking %s",batch_suspicion_supported?"enabled":"unsupported");
     api->Log("GIB grenade ring masking %s",grenade_ring_return?"enabled":"unsupported");
-    api->Log("Ready 0.9.17 Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));return 0;
+    api->Log("Ready 0.9.18-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));return 0;
 }
