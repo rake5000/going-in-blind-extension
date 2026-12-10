@@ -7,7 +7,10 @@ static DK2ML_Option saved_option;
 static unsigned char renderer_storage[0x2000+0x6cb00]={[0x2000]=0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x05};
 #define renderer_code (renderer_storage+0x2000)
 static uint32_t version=112;
-static unsigned draw_hooks;
+static unsigned draw_hooks,shader_hooks,shader_enables;
+static bool in_shader_event,fail_shader_create;
+static DK2ML_EventFn loaded_callback;
+static DK2ML_Status subscribe_loaded(DK2ML_EventType type,DK2ML_EventFn fn,void *user){assert(type==DK2ML_EVENT_PLUGINS_LOADED&&fn&&!user);loaded_callback=fn;return DK2ML_OK;}
 static bool bad_texture_offset,new_114,missing_actual;
 static unsigned trajectory_hooks,suspicion_hooks;
 static const unsigned char *existing_hook;
@@ -37,15 +40,23 @@ static int32_t field(const char *type,const char *name){
     if(!strcmp(type,"sShaderProgram")&&!strcmp(name,"inModelMatrix"))return 0x10;
     return -1;
 }
-static DK2ML_Status create(void *p,DK2ML_PreFn pre,DK2ML_PostFn post,void *u){(void)p;(void)post;(void)u;if(pre==draw_pre)draw_hooks++;if(pre==trajectory_pre)trajectory_hooks++;if(pre==suspicion_pre)suspicion_hooks++;return DK2ML_OK;}
-static DK2ML_Status enable(void *p){(void)p;return DK2ML_OK;}
+static DK2ML_Status create(void *p,DK2ML_PreFn pre,DK2ML_PostFn post,void *u){(void)p;(void)post;(void)u;if(pre==source_pre){assert(in_shader_event&&post==source_post&&p==shader_source_target);shader_hooks++;if(fail_shader_create)return DK2ML_ERROR;}if(pre==draw_pre)draw_hooks++;if(pre==trajectory_pre)trajectory_hooks++;if(pre==suspicion_pre)suspicion_hooks++;return DK2ML_OK;}
+static DK2ML_Status enable(void *p){if(in_shader_event){assert(p==shader_source_target);shader_enables++;}return DK2ML_OK;}
 static DK2ML_Status option(const DK2ML_Option *o){assert(o->type==DK2ML_OPTION_BOOL&&!strcmp(o->label,"Enable Going In Blind Extension"));saved_option=*o;options++;return DK2ML_OK;}
 int main(void){
     assert(FOM_DIRECT_MODE&&FOM_FAST_ROOF);assert(perf_begin(P_ROOF)==-1&&perf_cpu_begin()==0);
     CreateDirectoryW(config_dir(),NULL);const wchar_t *path=L"offline-release-config\\settings.ini";
     assert(WritePrivateProfileStringW(L"Performance",L"DirectRoofMask",L"0",path));assert(WritePrivateProfileStringW(L"Performance",L"FastWallMask",L"0",path));assert(WritePrivateProfileStringW(L"Performance",L"RecordTimings",L"1",path));assert(WritePrivateProfileStringW(L"Module",L"Enabled",L"0",path));
-    DK2ML_API a={0};a.GetConfigDir=config_dir;a.GetGameVersion=game_version;a.Log=silent_log;a.ResolveSymbol=resolve;a.GetFieldOffset=field;a.CreateSafeHook=create;a.EnableHook=enable;a.DisableHook=probe_existing;a.AddOption=option;
+    DK2ML_API a={0};a.GetConfigDir=config_dir;a.GetGameVersion=game_version;a.Log=silent_log;a.ResolveSymbol=resolve;a.GetFieldOffset=field;a.CreateSafeHook=create;a.EnableHook=enable;a.DisableHook=probe_existing;a.AddOption=option;a.Subscribe=subscribe_loaded;
     assert(DK2ML_PluginInit(&a,NULL)==0&&options==1&&draw_hooks==1&&!enable_setting.value&&FOM_DIRECT_MODE&&FOM_FAST_ROOF);
+    assert(loaded_callback&&!shader_source_registered&&shader_hooks==0);
+    DK2ML_Event loaded={0};loaded.type=DK2ML_EVENT_PLUGINS_LOADED;
+    in_shader_event=true;fail_shader_create=true;loaded_callback(&loaded,NULL);
+    assert(!shader_source_registered&&shader_hooks==1&&shader_enables==0);
+    fail_shader_create=false;loaded_callback(&loaded,NULL);
+    assert(shader_source_registered&&shader_hooks==2&&shader_enables==1);
+    loaded_callback(&loaded,NULL);assert(shader_hooks==2&&shader_enables==1);in_shader_event=false;
+    puts("PASS deferred shader hook registration, failure and idempotence");
     *(bool*)saved_option.value=true;saved_option.onChange(&saved_option,saved_option.user);assert(GetPrivateProfileIntW(L"Module",L"Enabled",0,path)==1);
     *(bool*)saved_option.value=false;saved_option.onChange(&saved_option,saved_option.user);assert(GetPrivateProfileIntW(L"Module",L"Enabled",1,path)==0);
     version=113;
