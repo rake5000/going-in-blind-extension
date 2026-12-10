@@ -11,7 +11,7 @@ static struct {
 } wall_roofs;
 /* Temporary bounded 0.9.19-dev diagnostics; no extra draws or readbacks. */
 static struct {unsigned calls,eligible,stage;GLint fb,program,native_program,model,vao,probe;} roof_diag;
-static unsigned roof_diag_reports;
+static unsigned roof_diag_seen;
 static void wall_reset(void){memset(&roof_diag,0,sizeof roof_diag);wall_roofs.attempted=wall_roofs.valid=false;live.roof_aligned=false;live_wall_ready=false;live_primary_mask=0;}
 /* Prepare the native scene route without allocating/copying scene color or
    depth/stencil, whether the game renders to the window or an offscreen FBO. */
@@ -114,7 +114,7 @@ static void wall_finish(void){
 static bool roof_direct_finish(void){
     live.ready=live_wall_ready=false;if(!wall_roofs.valid||live.phase){
         if(!live.failure)live.failure=10;
-        if(api&&api->Log&&roof_diag_reports<3){roof_diag_reports++;
+        if(api&&api->Log&&!(roof_diag_seen&(1u<<roof_diag.stage))){roof_diag_seen|=1u<<roof_diag.stage;
             api->Log("GIB roof diagnostic: stage=%u calls=%u eligible=%u attempted=%d valid=%d phase=%d observed=%d fb=%d expected-fb=%d program=%d native-program=%d model=%d vao=%d coverage=%d error=0x%x failure=%d",roof_diag.stage,roof_diag.calls,roof_diag.eligible,wall_roofs.attempted,wall_roofs.valid,live.phase,live.observed,roof_diag.fb,live.observed_fb,roof_diag.program,roof_diag.native_program,roof_diag.model,roof_diag.vao,roof_diag.probe,wall_roofs.error,live.failure);
         }
         return false;
