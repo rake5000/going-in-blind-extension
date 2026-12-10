@@ -9,10 +9,7 @@ static struct {
     int width,height,samples;GLfloat positions[32][2];
     bool attempted,valid,fast_used,programmed;unsigned passes,errors;GLenum error;
 } wall_roofs;
-/* Temporary bounded 0.9.19-dev diagnostics; no extra draws or readbacks. */
-static struct {unsigned calls,eligible,stage;GLint fb,program,native_program,model,vao,probe;} roof_diag;
-static unsigned roof_diag_seen;
-static void wall_reset(void){memset(&roof_diag,0,sizeof roof_diag);wall_roofs.attempted=wall_roofs.valid=false;live.roof_aligned=false;live_wall_ready=false;live_primary_mask=0;}
+static void wall_reset(void){wall_roofs.attempted=wall_roofs.valid=false;live.roof_aligned=false;live_wall_ready=false;live_primary_mask=0;}
 /* Prepare the native scene route without allocating/copying scene color or
    depth/stencil, whether the game renders to the window or an offscreen FBO. */
 #ifdef FOG_MASK_TEST
@@ -74,16 +71,11 @@ static bool wall_allocate(void){
 static void wall_capture(void *shader){
     if((!live.direct_mode&&(!live.phase||!live.valid))||wall_roofs.attempted||!shader||!wall_render_roofs)return;
     wall_roofs.attempted=true;
-    roof_diag.stage=1;
     if(live.direct_mode&&!roof_direct_prepare())return;
-    roof_diag.stage=2;
-    GLint current,model,program,probe,vao;glGetIntegerv(L_DRAW_BINDING,&current);roof_diag.fb=current;if((GLuint)current!=(live.direct_mode?(GLuint)live.observed_fb:live.mirror))return;glGetIntegerv(0x8b8d,&current);memcpy(&program,shader,4);memcpy(&model,(const char*)shader+0x10,4);
+    GLint current,model,program,probe,vao;glGetIntegerv(L_DRAW_BINDING,&current);if((GLuint)current!=(live.direct_mode?(GLuint)live.observed_fb:live.mirror))return;glGetIntegerv(0x8b8d,&current);memcpy(&program,shader,4);memcpy(&model,(const char*)shader+0x10,4);
     glGetIntegerv(0x85b5,&vao);/* The audited helper returns with VAO/cache zero. */
-    roof_diag.program=current;roof_diag.native_program=program;roof_diag.model=model;roof_diag.vao=vao;
-    roof_diag.stage=3;if(current!=program||model<0)return;
-    roof_diag.stage=4;if(vao!=0)return;
-    roof_diag.stage=5;probe=live_location((GLuint)program,U_COVERAGE);roof_diag.probe=probe;if(probe<0)return;
-    roof_diag.stage=6;
+    if(current!=program||model<0||vao!=0)return;
+    probe=live_location((GLuint)program,U_COVERAGE);if(probe<0)return;
     if(!wall_allocate()){
         if(!live.direct_mode||!live.roof_aligned){live.failure=5;return;}
         /* A driver can advertise the extension but reject our programmed FBO.
@@ -91,7 +83,6 @@ static void wall_capture(void *shader){
         live.roof_aligned=false;live.sample_locations_rejected=true;memset(live.positions,0,sizeof live.positions);
         if(!wall_allocate()){live.failure=5;return;}
     }
-    roof_diag.stage=7;
     GLfloat matrix[12];GLint old_probe;lGetUniformfv((GLuint)program,model,matrix);lGetUniformiv((GLuint)program,probe,&old_probe);
     LiveDraw state={0};lGetBooleani_v(GL_COLOR_WRITEMASK,7,state.mask);state.blend=lIsEnabledi(GL_BLEND,7);lGetIntegeri_v(0x80c9,7,&state.src);lGetIntegeri_v(0x80c8,7,&state.dst);lGetIntegeri_v(0x80cb,7,&state.srca);lGetIntegeri_v(0x80ca,7,&state.dsta);lGetIntegeri_v(0x8009,7,&state.eq);lGetIntegeri_v(0x883d,7,&state.eqa);
     GLboolean depth=glIsEnabled(GL_DEPTH_TEST),stencil=glIsEnabled(GL_STENCIL_TEST),scissor=glIsEnabled(GL_SCISSOR_TEST);
@@ -104,7 +95,7 @@ static void wall_capture(void *shader){
     lUniformMatrix3x4fv(model,1,GL_FALSE,matrix);lUniform1i(probe,old_probe);
     if(depth)glEnable(GL_DEPTH_TEST);if(stencil)glEnable(GL_STENCIL_TEST);lColorMaski(7,state.mask[0],state.mask[1],state.mask[2],state.mask[3]);lBlendFuncSeparatei(7,(GLenum)state.src,(GLenum)state.dst,(GLenum)state.srca,(GLenum)state.dsta);lBlendEquationSeparatei(7,(GLenum)state.eq,(GLenum)state.eqa);if(state.blend)lEnablei(GL_BLEND,7);else lDisablei(GL_BLEND,7);lBindFramebuffer(L_DRAW,(GLuint)current);
     GLenum error=live_errors(&wall_roofs.errors);if(error)wall_roofs.error=error;
-    wall_roofs.valid=error==0;wall_roofs.passes++;if(wall_roofs.valid)roof_diag.stage=8;
+    wall_roofs.valid=error==0;wall_roofs.passes++;
 }
 static void wall_finish(void){
     live_wall_ready=false;if(!live.ready||!wall_roofs.valid)return;
@@ -112,19 +103,12 @@ static void wall_finish(void){
     live_wall_texture=wall_roofs.texture;live_wall_ready=true;
 }
 static bool roof_direct_finish(void){
-    live.ready=live_wall_ready=false;if(!wall_roofs.valid||live.phase){
-        if(!live.failure)live.failure=10;
-        if(api&&api->Log&&!(roof_diag_seen&(1u<<roof_diag.stage))){roof_diag_seen|=1u<<roof_diag.stage;
-            api->Log("GIB roof diagnostic: stage=%u calls=%u eligible=%u attempted=%d valid=%d phase=%d observed=%d fb=%d expected-fb=%d program=%d native-program=%d model=%d vao=%d coverage=%d error=0x%x failure=%d",roof_diag.stage,roof_diag.calls,roof_diag.eligible,wall_roofs.attempted,wall_roofs.valid,live.phase,live.observed,roof_diag.fb,live.observed_fb,roof_diag.program,roof_diag.native_program,roof_diag.model,roof_diag.vao,roof_diag.probe,wall_roofs.error,live.failure);
-        }
-        return false;
-    }
+    live.ready=live_wall_ready=false;if(!wall_roofs.valid||live.phase){if(!live.failure)live.failure=10;return false;}
     if(live.samples&&!live_copy(wall_roofs.target,L_MASK,wall_roofs.resolve,GL_COLOR_BUFFER_BIT)){live.failure=8;return false;}
     live_primary_mask=wall_roofs.texture;live.valid=live.ready=true;return true;
 }
 static int roofs_pre(DK2ML_Regs *r,void *u){
     (void)u;r->scratch[0]=!wall_replay&&enable_setting.value&&(live.phase||live.direct_mode)&&(r->rcx&255)==1&&(unsigned)r->rdx==2?r->r8:0;
-    if(!wall_replay&&enable_setting.value&&live.direct_mode){roof_diag.calls++;if(r->scratch[0])roof_diag.eligible++;}
     if(r->scratch[0]&&live.direct_mode&&!wall_roofs.attempted)live_observe();
     return DK2ML_CALL_ORIGINAL;
 }
