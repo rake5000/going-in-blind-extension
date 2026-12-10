@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.19-dev","Rake5000","",114);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.20-dev","Rake5000","",114);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -141,6 +141,22 @@ static bool hook(const char *name,DK2ML_PreFn pre,DK2ML_PostFn post){
     if(p&&api->CreateSafeHook(p,pre,post,NULL)==DK2ML_OK&&api->EnableHook(p)==DK2ML_OK)return true;
     api->Log("Going In Blind Extension could not hook %s",name);
     return false;
+}
+/* Shader composition must precede other mods' init-registered post callbacks.
+   Safe-hook posts run in reverse registration order. PLUGINS_LOADED runs
+   after every init and before any game code (API 3). */
+static void *shader_source_target;
+static bool shader_source_registered;
+static void shader_plugins_loaded(const DK2ML_Event *event,void *user){
+    (void)event;(void)user;
+    if(shader_source_registered)return;
+    if(api->CreateSafeHook(shader_source_target,source_pre,source_post,NULL)!=DK2ML_OK||
+       api->EnableHook(shader_source_target)!=DK2ML_OK){
+        api->Log("GIB shader source hook unavailable after plugin initialization; original rendering retained");
+        return;
+    }
+    shader_source_registered=true;
+    api->Log("GIB shader source hook registered after plugin initialization");
 }
 static bool direct_call(const unsigned char *call,const void *target){
     int32_t displacement;
@@ -327,9 +343,10 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
         return 1;
     }
     wall_render_roofs=api->ResolveSymbol("RenderRoofsMasks");
-    if(!wall_render_roofs||api->GetFieldOffset("sShaderProgram","inModelMatrix")!=0x10)return 1;
+    shader_source_target=api->ResolveSymbol("sShaderProgram::GetShaderText");shader_source_registered=false;
+    if(!wall_render_roofs||!shader_source_target||!api->Subscribe||api->GetFieldOffset("sShaderProgram","inModelMatrix")!=0x10)return 1;
     if(!module_enable_init(api,&enable_setting,"Enable Going In Blind Extension",changed)||
-       !hook("RenderRoofsMasks",roofs_pre,roofs_post)||!hook("sShaderProgram::GetShaderText",source_pre,source_post)||!hook("GameRenderer::RenderSceneSolid",solid_pre,solid_post)||!hook("GameRenderer::RenderSceneBlendAndEffects",blend_pre,blend_post)||!hook("RenderObjectsBatches",batch_pre,batch_post)||!hook_draws()||!hook("GameRenderer::RenderAreaHighlights",areas_pre,areas_post)||!hook("GameRenderer::RenderSceneUI",ui_pre,ui_post))return 1;
+       !hook("RenderRoofsMasks",roofs_pre,roofs_post)||!hook("GameRenderer::RenderSceneSolid",solid_pre,solid_post)||!hook("GameRenderer::RenderSceneBlendAndEffects",blend_pre,blend_post)||!hook("RenderObjectsBatches",batch_pre,batch_post)||!hook_draws()||!hook("GameRenderer::RenderAreaHighlights",areas_pre,areas_post)||!hook("GameRenderer::RenderSceneUI",ui_pre,ui_post))return 1;
     if(suspicion_supported&&!hook("GameRenderer::RenderSuspiciousAreas",suspicion_pre,suspicion_post)){
         suspicion_supported=false;
         api->Log("GIB suspicion zone masking unavailable: visual hook failed; vanilla zones retained.");
@@ -351,7 +368,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
         }
         if(!batch_shader_manager_global)api->Log("GIB batch suspicion shader selector unavailable; batch masking disabled");
     }
+    if(api->Subscribe(DK2ML_EVENT_PLUGINS_LOADED,shader_plugins_loaded,NULL)!=DK2ML_OK)return 1;
     api->Log("GIB batch suspicion masking %s",batch_suspicion_supported?"enabled":"unsupported");
     api->Log("GIB grenade ring masking %s",grenade_ring_return?"enabled":"unsupported");
-    api->Log("Ready 0.9.19-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));return 0;
+    api->Log("Ready 0.9.20-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));return 0;
 }
