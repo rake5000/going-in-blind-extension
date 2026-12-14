@@ -154,9 +154,22 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
     GLuint consumer=map_program(consumer_vertex,consumer_fragment,false);
     const char *other_vertex="#version 140\n#extension GL_ARB_compatibility : enable\nvoid main(){gl_Position=gl_Vertex;}";
     GLuint other=map_program(other_vertex,consumer_fragment,false);
+    /* Native area projection can differ from the rasterized proxy depth.
+       Use the same guarded local coordinate expression as the actual shader,
+       with a uniform X offset to isolate the two lookups. */
+    char area_fragment[65536]=
+        "#version 140\n#define highp\n#define mediump\n#define lowp\n" RAKE_UNIFORM_BLOCK
+        "uniform vec2 projectedFloor;out vec4 outFragColor0;"
+        "void main(){vec2 wsPlaneIntersection=projectedFloor;"
+        "vec2 planeMapCoords = wsPlaneIntersection * inMapSize.zw + 0.5;"
+        "outFragColor0=vec4(1);}";
+    assert(patch_source(area_fragment,strlen(area_fragment),sizeof area_fragment,2)>0);
+    GLuint projected_area=map_program(consumer_vertex,area_fragment,false);
+    assert(lGetUniformLocation(projected_area,"projectedFloor")>=0);
     GLuint roof_block=lGetUniformBlockIndex(mock_roof_program,"uniforms");
     GLuint consumer_block=lGetUniformBlockIndex(consumer,"uniforms"),other_block=lGetUniformBlockIndex(other,"uniforms");
-    assert(roof_block!=0xffffffffu&&consumer_block!=0xffffffffu&&other_block!=0xffffffffu);
+    GLuint projected_block=lGetUniformBlockIndex(projected_area,"uniforms");
+    assert(roof_block!=0xffffffffu&&consumer_block!=0xffffffffu&&other_block!=0xffffffffu&&projected_block!=0xffffffffu);
     GLint block_size=0;lGetActiveUniformBlockiv(mock_roof_program,roof_block,0x8a40,&block_size);
     assert(block_size>=16);
     GLfloat *data=calloc(1,(size_t)block_size);assert(data);
@@ -170,6 +183,7 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
     lUniformBlockBinding(mock_roof_program,roof_block,3);
     lUniformBlockBinding(consumer,consumer_block,4);
     lUniformBlockBinding(other,other_block,4);
+    lUniformBlockBinding(projected_area,projected_block,4);
     lBindBuffer(0x8a11,0);
 
     /* A singular camera must never be treated as a valid transform. */
@@ -222,6 +236,20 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
         lGetActiveUniformBlockiv(consumer,consumer_block,0x8a3f,&binding);
         lGetUniformiv(consumer,lGetUniformLocation(consumer,"rakeMapSpace"),&enabled);
         assert(binding==4&&enabled==0);
+        /* A proxy drawn over a visible screen/geometry point must still
+           conceal an undiscovered native floor projection, and vice versa. */
+        qUseProgram(projected_area);map_camera(projected_area,tilt,perspective);
+        qUniform4f(lGetUniformLocation(projected_area,"marker"),variant==2?.25f:0.f,0,0,0);
+        GLint floor_loc=lGetUniformLocation(projected_area,"projectedFloor");
+        for(int revealed=0;revealed<2;revealed++){
+            lUniform2f(floor_loc,revealed?.5f:-.5f,0.f);
+            glClear(GL_COLOR_BUFFER_BIT);area_scope=1;draw(false,1);area_scope=0;
+            glReadPixels(width*3/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,left);
+            glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);
+            assert(revealed?(left[0]>245&&right[0]>245):(left[0]<5&&right[0]<5));
+        }
+        assert(live.map_rejected==0);
+        qUseProgram(consumer);
         /* Disabled or unscoped draws and unknown projections remain vanilla. */
         glClear(GL_COLOR_BUFFER_BIT);area_scope=1;enable_setting.value=false;draw(false,1);enable_setting.value=true;area_scope=0;
         glReadPixels(width*3/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,left);assert(left[0]>245);
@@ -230,7 +258,7 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
         glDisable(GL_BLEND);assert(glGetError()==GL_NO_ERROR);
     }
     glDepthRange(0,1);wall_reset();live.ready=false;separate_guarded_paths=false;performance.direct_roofs=false;recording=false;api=NULL;
-    puts("PASS map-space floor/roof union: top-down, tilted and projective raised overlays; native depth range, no MSAA resolve, hidden/revealed pixels, shared-fragment fallback and restored GL state");
+    puts("PASS map-space floor/roof union: top-down, tilted and projective raised overlays; native grenade floor projection, native depth range, no MSAA resolve, hidden/revealed pixels, shared-fragment fallback and restored GL state");
 }
 static int not_focused(void){return 0;}
 static unsigned perf_result_reads;

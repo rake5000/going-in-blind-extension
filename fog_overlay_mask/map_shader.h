@@ -30,9 +30,14 @@ static int patch_map_fragment(char *text,size_t length,size_t capacity){
     if(!text||length>=capacity)return -1;
     if(strstr(text,"RAKE_MAP_SAMPLE_V1"))return (int)length;
     const char *sample="texelFetch(rakeLiveMask, ivec2(gl_FragCoord.xy), 0).r";
-    const char *replacement="rakeMapHide(rakeLiveMask)";
     const char *main=strstr(text,"void main"),*at=strstr(text,sample);
     if(!main||!at||at<main)return -1;
+    /* The native area highlight projects its pattern onto Y=0. Sample
+       concealment at the same map location, not the proxy fragment depth.
+       Only the actual area shader has this verified local variable. */
+    const char *plane=strstr(main,"vec2 planeMapCoords = wsPlaneIntersection * inMapSize.zw + 0.5;");
+    bool floor_area=strstr(text,"RAKE_LIVE_AREA_V1")&&plane&&plane<at;
+    const char *replacement=floor_area?"rakeMapHideArea(rakeLiveMask, planeMapCoords)":"rakeMapHide(rakeLiveMask)";
     const char *block=(strstr(text,"data/shaders/unified_uniforms.h")||
                        (strstr(text,"uniform uniforms")&&strstr(text,"inMapSize")))?
                        "":RAKE_UNIFORM_BLOCK;
@@ -52,11 +57,23 @@ static int patch_map_fragment(char *text,size_t length,size_t capacity){
         "    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return 0.0;\n"
         "    return texture(maskTex, uv).r;\n"
         "}\n";
-    size_t old=strlen(sample),next=strlen(replacement),extra=strlen(block)+strlen(helper);
+    const char *area_helper=floor_area?
+        "\n// RAKE_MAP_AREA_PLANE_V1\n"
+        "float rakeMapHideArea(sampler2D maskTex, vec2 uv) {\n"
+        "    if (rakeMapSpace == 0) return texelFetch(maskTex, ivec2(gl_FragCoord.xy), 0).r;\n"
+        /* Native plane intersection may be undefined for a parallel ray.
+           Keep the generic depth path active for that case. */
+        "    if (any(isnan(uv)) || any(isinf(uv))) return rakeMapHide(maskTex);\n"
+        "    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return 0.0;\n"
+        "    return texture(maskTex, uv).r;\n"
+        "}\n":"";
+    size_t old=strlen(sample),next=strlen(replacement),extra=strlen(block)+strlen(helper)+strlen(area_helper);
     if(length-old+next+extra>=capacity)return -1;
     size_t off=(size_t)(at-text);
     memmove(text+off+next,text+off+old,length-off-old+1);
     memcpy(text+off,replacement,next);
-    int n=map_shader_insert(text,length-old+next,capacity,main,helper);
+    int n=map_shader_insert(text,length-old+next,capacity,main,area_helper);
+    if(n<0)return -1;
+    n=map_shader_insert(text,(size_t)n,capacity,main,helper);
     return n<0?-1:map_shader_insert(text,(size_t)n,capacity,main,block);
 }
