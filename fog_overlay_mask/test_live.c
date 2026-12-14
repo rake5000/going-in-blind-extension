@@ -276,14 +276,37 @@ int main(int argc,char **argv){
     assert(format&&SetPixelFormat(dc,format,&pf));HGLRC ctx=wglCreateContext(dc);assert(ctx&&wglMakeCurrent(dc,ctx));
     if(msaa){
         BOOL (WINAPI *choose)(HDC,const int*,const FLOAT*,UINT,int*,UINT*)=(void*)wglGetProcAddress("wglChoosePixelFormatARB");assert(choose);
-        const int attributes[]={0x2001,1,0x2010,1,0x2011,1,0x2013,0x202b,0x2014,32,0x2022,24,0x2023,8,0x2041,1,0x2042,4,0x20a9,srgb?1:0,0};UINT count=0;int chosen;
-        assert(choose(dc,attributes,NULL,1,&chosen,&count)&&count);
+        /* WGL matches minimum channel sizes; asking for 32 color bits alone
+           can select a format the historical scene-copy fixture cannot mirror.
+           Ask for RGB8 + alpha8 explicitly, and verify exact channel sizes. */
+        BOOL (WINAPI *query)(HDC,int,int,UINT,const int*,int*)=(void*)wglGetProcAddress("wglGetPixelFormatAttribivARB");assert(query);
+        const int attributes[]={0x2001,1,0x2010,1,0x2011,1,0x2013,0x202b,
+            0x2014,24,0x2015,8,0x2017,8,0x2019,8,0x201b,8,
+            0x2022,24,0x2023,8,0x2041,1,0x2042,4,0x20a9,srgb?1:0,0};
+        int candidates[256],chosen=0;UINT count=0;
+        assert(choose(dc,attributes,NULL,256,candidates,&count)&&count);
+        const int channels[]={0x2015,0x2017,0x2019,0x201b,0x2022,0x2023,0x2042,0x20a9};
+        for(UINT i=0;i<count&&i<256;i++){
+            int values[8]={0};
+            if(!query(dc,candidates[i],0,8,channels,values))continue;
+            if(values[0]==8&&values[1]==8&&values[2]==8&&values[3]==8&&
+               values[4]==24&&values[5]==8&&values[6]==4&&(!srgb||values[7])){
+                chosen=candidates[i];break;
+            }
+        }
+        if(!chosen)printf("FAIL no exact RGBA8/depth24/stencil8/MSAA4 WGL format among %u candidates (sRGB requested=%d)\n",count,srgb);
+        assert(chosen);
         HWND old_window=window;HDC old_dc=dc;HGLRC old_ctx=ctx;
         window=CreateWindowExA(0,wc.lpszClassName,"Offline 4K MSAA backbuffer probe",WS_POPUP,0,0,width,height,NULL,NULL,wc.hInstance,NULL);assert(window);dc=GetDC(window);
         assert(DescribePixelFormat(dc,chosen,sizeof pf,&pf)&&SetPixelFormat(dc,chosen,&pf));ctx=wglCreateContext(dc);assert(ctx&&wglMakeCurrent(dc,ctx));
         wglDeleteContext(old_ctx);ReleaseDC(old_window,old_dc);DestroyWindow(old_window);
     }
     assert(live_load());GLint actual_samples;glGetIntegerv(0x80a9,&actual_samples);assert(actual_samples==(msaa?4:0));
+    GLint red=0,green=0,blue=0,alpha=0;
+    glGetIntegerv(GL_RED_BITS,&red);glGetIntegerv(GL_GREEN_BITS,&green);glGetIntegerv(GL_BLUE_BITS,&blue);glGetIntegerv(GL_ALPHA_BITS,&alpha);
+    printf("Actual backbuffer channel bits: R=%d G=%d B=%d A=%d (WGL descriptor %u/%u/%u/%u)\n",
+           red,green,blue,alpha,pf.cRedBits,pf.cGreenBits,pf.cBlueBits,pf.cAlphaBits);
+    if(msaa)assert(red==8&&green==8&&blue==8&&alpha==8);
     printf("Real %dx%d window backbuffer, samples=%d depth=%u stencil=%u, hidden context: %s\n",width,height,actual_samples,pf.cDepthBits,pf.cStencilBits,glGetString(GL_VERSION));
 #define LOAD(name) q##name=(void*)wglGetProcAddress("gl" #name);assert(q##name)
     LOAD(CreateShader);LOAD(ShaderSource);LOAD(CompileShader);LOAD(GetShaderiv);LOAD(GetShaderInfoLog);LOAD(CreateProgram);LOAD(AttachShader);LOAD(BindFragDataLocation);LOAD(LinkProgram);LOAD(GetProgramiv);LOAD(GetProgramInfoLog);LOAD(UseProgram);LOAD(Uniform4f);LOAD(GetMultisamplefv);LOAD(DrawElementsInstanced);LOAD(DrawArraysInstanced);LOAD(GenSamplers);LOAD(SamplerParameteri);
