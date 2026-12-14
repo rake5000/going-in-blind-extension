@@ -1,0 +1,62 @@
+#pragma once
+#include "uniform_block.h"
+
+/* Do not add a varying to the shared downscaleUI fragment shader. The
+   guarded world draws reconstruct their own position from native clip depth.
+   Unscoped programs keep the original screen-space sampling branch. */
+static int map_shader_insert(char *text,size_t length,size_t capacity,
+                             const char *at,const char *add){
+    if(!at||length>=capacity)return -1;
+    size_t off=(size_t)(at-text),n=strlen(add);
+    if(off>length||n>=capacity-length)return -1;
+    memmove(text+off+n,text+off,length-off+1);
+    memcpy(text+off,add,n);return (int)(length+n);
+}
+static int patch_map_vertex(char *text,size_t length,size_t capacity){
+    if(!text||length>=capacity)return -1;
+    if(strstr(text,"RAKE_MAP_CAPTURE_V1"))return (int)length;
+    const char *main=strstr(text,"void main");
+    const char *anchor="gl_Position = viewSpacePosition * inProjMatrix;";
+    const char *position=strstr(text,anchor);
+    if(!main||!position||position<main||!strstr(text,"wsPosition")||
+       !strstr(text,"inMapSize"))return -1;
+    const char *decl="\n// RAKE_MAP_CAPTURE_V1\nuniform int rakeMapCapture;\n";
+    const char *body="\nif (rakeMapCapture != 0) { gl_Position = vec4(wsPosition.xz * inMapSize.zw * 2.0, 0.0, 1.0); }\n";
+    if(strlen(decl)+strlen(body)>=capacity-length)return -1;
+    int n=map_shader_insert(text,length,capacity,position+strlen(anchor),body);
+    return n<0?-1:map_shader_insert(text,(size_t)n,capacity,main,decl);
+}
+static int patch_map_fragment(char *text,size_t length,size_t capacity){
+    if(!text||length>=capacity)return -1;
+    if(strstr(text,"RAKE_MAP_SAMPLE_V1"))return (int)length;
+    const char *sample="texelFetch(rakeLiveMask, ivec2(gl_FragCoord.xy), 0).r";
+    const char *replacement="rakeMapHide(rakeLiveMask)";
+    const char *main=strstr(text,"void main"),*at=strstr(text,sample);
+    if(!main||!at||at<main)return -1;
+    const char *block=(strstr(text,"data/shaders/unified_uniforms.h")||
+                       (strstr(text,"uniform uniforms")&&strstr(text,"inMapSize")))?
+                       "":RAKE_UNIFORM_BLOCK;
+    const char *helper=
+        "\n// RAKE_MAP_SAMPLE_V1\n"
+        "uniform int rakeMapSpace;\n"
+        "uniform mat4 rakeWorldFromClip;\n"
+        "uniform vec2 rakeMapInvViewport;\n"
+        "float rakeMapHide(sampler2D maskTex) {\n"
+        "    if (rakeMapSpace == 0) return texelFetch(maskTex, ivec2(gl_FragCoord.xy), 0).r;\n"
+        "    float span = gl_DepthRange.far - gl_DepthRange.near;\n"
+        "    if (abs(span) < 1e-8) return 0.0;\n"
+        "    float z = (2.0 * gl_FragCoord.z - gl_DepthRange.near - gl_DepthRange.far) / span;\n"
+        "    vec4 ws = vec4(gl_FragCoord.xy * rakeMapInvViewport * 2.0 - 1.0, z, 1.0) * rakeWorldFromClip;\n"
+        "    if (abs(ws.w) < 1e-8) return 0.0;\n"
+        "    vec2 uv = (ws.xz / ws.w) * inMapSize.zw + 0.5;\n"
+        "    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return 0.0;\n"
+        "    return texture(maskTex, uv).r;\n"
+        "}\n";
+    size_t old=strlen(sample),next=strlen(replacement),extra=strlen(block)+strlen(helper);
+    if(length-old+next+extra>=capacity)return -1;
+    size_t off=(size_t)(at-text);
+    memmove(text+off+next,text+off+old,length-off-old+1);
+    memcpy(text+off,replacement,next);
+    int n=map_shader_insert(text,length-old+next,capacity,main,helper);
+    return n<0?-1:map_shader_insert(text,(size_t)n,capacity,main,block);
+}

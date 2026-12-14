@@ -1,6 +1,7 @@
 #pragma once
 #include <GL/gl.h>
 #include "runtime_mode.h"
+#include "map_math.h"
 #define L_PROC(ret,name,args) static ret (APIENTRY *l##name) args
 L_PROC(void,BindFramebuffer,(GLenum,GLuint));L_PROC(void,GenFramebuffers,(GLsizei,GLuint*));
 L_PROC(void,FramebufferTexture2D,(GLenum,GLenum,GLenum,GLuint,GLint));
@@ -17,6 +18,8 @@ L_PROC(void,GetMultisamplefv,(GLenum,GLuint,GLfloat*));L_PROC(void,FramebufferSa
 L_PROC(GLint,GetUniformLocation,(GLuint,const char*));L_PROC(void,Uniform1i,(GLint,GLint));
 L_PROC(void,GetUniformfv,(GLuint,GLint,GLfloat*));L_PROC(void,GetUniformiv,(GLuint,GLint,GLint*));
 L_PROC(void,UniformMatrix3x4fv,(GLint,GLsizei,GLboolean,const GLfloat*));
+L_PROC(void,UniformMatrix4fv,(GLint,GLsizei,GLboolean,const GLfloat*));L_PROC(void,Uniform2f,(GLint,GLfloat,GLfloat));
+L_PROC(GLuint,GetUniformBlockIndex,(GLuint,const char*));L_PROC(void,GetActiveUniformBlockiv,(GLuint,GLuint,GLenum,GLint*));L_PROC(void,UniformBlockBinding,(GLuint,GLuint,GLuint));
 L_PROC(void,GetIntegeri_v,(GLenum,GLuint,GLint*));L_PROC(void,GetBooleani_v,(GLenum,GLuint,GLboolean*));
 L_PROC(GLboolean,IsEnabledi,(GLenum,GLuint));L_PROC(void,Enablei,(GLenum,GLuint));L_PROC(void,Disablei,(GLenum,GLuint));
 L_PROC(void,BlendFuncSeparatei,(GLuint,GLenum,GLenum,GLenum,GLenum));L_PROC(void,BlendEquationSeparatei,(GLuint,GLenum,GLenum));
@@ -26,6 +29,7 @@ enum {L_DRAW=0x8ca9,L_READ=0x8ca8,L_DRAW_BINDING=0x8ca6,L_READ_BINDING=0x8caa,L_
 static struct {
     HGLRC context;bool loaded,observed,phase,valid,ready,broken,direct_mode,ui_observed;
     bool sample_locations_checked,sample_locations_supported,sample_locations_rejected,roof_aligned;
+    bool map_ready;GLint map_binding;unsigned map_rejected;GLuint map_rejected_program;
     GLint observed_fb,ui_fb,observed_view[4],view[4],samples,depth,stencil,format,draw_buffer;
     GLuint mirror,resolve,color,ds,mask,mask_ms;int width,height,allocated_width,allocated_height,allocated_samples,allocated_format,allocated_depth,allocated_stencil;
     GLfloat allocated_positions[32][2],positions[32][2];
@@ -34,12 +38,16 @@ static struct {
 } live;
 /* Locations are cached only for the current frame. Shader-source changes
    invalidate them too; no persistent assumptions about reused GL names. */
-enum {U_COVERAGE,U_ENABLED,U_TRAJECTORY,U_MASK,U_WALL_READY,U_WALL_MASK,U_ROOF,U_BATCH_SUSPICION,U_GRENADE_RING,U_COUNT};
+enum {U_COVERAGE,U_ENABLED,U_TRAJECTORY,U_MASK,U_WALL_READY,U_WALL_MASK,U_ROOF,U_BATCH_SUSPICION,U_GRENADE_RING,U_MAP_CAPTURE,U_MAP_SPACE,U_MAP_INVERSE,U_MAP_VIEWPORT,U_VIEW,U_PROJECTION,U_COUNT};
 static struct {GLuint program;GLint location[U_COUNT];unsigned known;} location_cache[128];
 static unsigned location_queries,location_hits;
-static void live_locations_reset(void){memset(location_cache,0,sizeof location_cache);}
+/* World draws share the native camera within a render pass. Never reuse
+   the transform across a frame or the scene-to-UI boundary. */
+static struct {GLuint program;GLint target;} map_transforms[128];
+static void live_map_transforms_reset(void){memset(map_transforms,0,sizeof map_transforms);}
+static void live_locations_reset(void){memset(location_cache,0,sizeof location_cache);live_map_transforms_reset();}
 static GLint live_location(GLuint program,unsigned which){
-    static const char *names[]={"rakeCoverageProbe","rakeLiveEnabled","rakeLiveTrajectory","rakeLiveMask","rakeWallReady","rakeWallMask","rakeRoofOnly","rakeBatchSuspicion","rakeGrenadeRing"};
+    static const char *names[]={"rakeCoverageProbe","rakeLiveEnabled","rakeLiveTrajectory","rakeLiveMask","rakeWallReady","rakeWallMask","rakeRoofOnly","rakeBatchSuspicion","rakeGrenadeRing","rakeMapCapture","rakeMapSpace","rakeWorldFromClip","rakeMapInvViewport","inViewMatrix","inProjMatrix"};
     unsigned start=(program*2654435761u)%128;
     for(unsigned i=0;i<128;i++){unsigned at=(start+i)%128;if(location_cache[at].program&&location_cache[at].program!=program)continue;
         location_cache[at].program=program;if(!(location_cache[at].known&(1u<<which))){location_cache[at].location[which]=lGetUniformLocation(program,names[which]);location_cache[at].known|=1u<<which;location_queries++;}else location_hits++;
@@ -50,7 +58,7 @@ typedef struct {bool changed;GLint uniform,src,dst,srca,dsta,eq,eqa;GLboolean bl
 static GLuint live_wall_texture;
 static GLuint live_primary_mask;
 static bool live_wall_ready;
-typedef struct {bool changed,wall;GLint active,binding,sampler,uniform,wall_binding,wall_sampler,wall_uniform;} LiveConsumer;
+typedef struct {bool changed,wall,map,map_block_changed;GLint active,binding,sampler,uniform,wall_binding,wall_sampler,wall_uniform,map_uniform,map_old_binding;GLuint map_program,map_block;} LiveConsumer;
 static bool live_load(void){
     HGLRC ctx=wglGetCurrentContext();if(!ctx)return false;if(live.loaded&&live.context==ctx)return true;
     memset(&live,0,sizeof live);live.context=ctx;
@@ -60,6 +68,9 @@ static bool live_load(void){
 #define L_LOAD(name) do{l##name=(void*)wglGetProcAddress("gl" #name);if((uintptr_t)l##name<=3||(intptr_t)l##name==-1)return false;}while(0)
     L_LOAD(BindFramebuffer);L_LOAD(GenFramebuffers);L_LOAD(FramebufferTexture2D);L_LOAD(FramebufferRenderbuffer);L_LOAD(CheckFramebufferStatus);L_LOAD(GenRenderbuffers);L_LOAD(BindRenderbuffer);L_LOAD(RenderbufferStorage);L_LOAD(RenderbufferStorageMultisample);L_LOAD(TexImage2DMultisample);L_LOAD(DrawBuffers);L_LOAD(ClearBufferfv);L_LOAD(BlitFramebuffer);L_LOAD(GetFramebufferAttachmentParameteriv);L_LOAD(GetStringi);L_LOAD(GetMultisamplefv);L_LOAD(GetUniformLocation);L_LOAD(Uniform1i);L_LOAD(GetUniformfv);L_LOAD(GetUniformiv);L_LOAD(UniformMatrix3x4fv);L_LOAD(GetIntegeri_v);L_LOAD(GetBooleani_v);L_LOAD(IsEnabledi);L_LOAD(Enablei);L_LOAD(Disablei);L_LOAD(BlendFuncSeparatei);L_LOAD(BlendEquationSeparatei);L_LOAD(ColorMaski);L_LOAD(ActiveTexture);L_LOAD(BindSampler);L_LOAD(BindBuffer);
 #undef L_LOAD
+#define L_OPTIONAL(name) do{l##name=(void*)wglGetProcAddress("gl" #name);if((uintptr_t)l##name<=3||(intptr_t)l##name==-1)l##name=NULL;}while(0)
+    L_OPTIONAL(UniformMatrix4fv);L_OPTIONAL(Uniform2f);L_OPTIONAL(GetUniformBlockIndex);L_OPTIONAL(GetActiveUniformBlockiv);L_OPTIONAL(UniformBlockBinding);
+#undef L_OPTIONAL
     /* Optional on the shipping roof-only route. The historical scene-copy
        route still requires exact programmable sample alignment for MSAA. */
     lGetFramebufferParameteriv=(void*)wglGetProcAddress("glGetFramebufferParameteriv");
@@ -68,6 +79,42 @@ static bool live_load(void){
     if((uintptr_t)lFramebufferParameteri<=3||(intptr_t)lFramebufferParameteri==-1)lFramebufferParameteri=NULL;
     lFramebufferSampleLocationsfvARB=NULL;
     GLint targets,units;glGetIntegerv(0x8824,&targets);glGetIntegerv(0x8872,&units);live.loaded=targets>=8&&units>=24;return live.loaded;
+}
+static bool live_map_api_ready(void){
+    return lUniformMatrix4fv&&lUniform2f&&lGetUniformBlockIndex&&lGetActiveUniformBlockiv&&lUniformBlockBinding;
+}
+static bool live_map_binding(GLuint program,GLuint *block,GLint *binding){
+    if(!live_map_api_ready())return false;
+    *block=lGetUniformBlockIndex(program,"uniforms");
+    if(*block==0xffffffffu)return false;
+    lGetActiveUniformBlockiv(program,*block,0x8a3f,binding); /* GL_UNIFORM_BLOCK_BINDING */
+    return *binding>=0;
+}
+static bool live_map_transform(GLuint program,GLint target){
+    unsigned start=(program*2654435761u)%128,slot=128;
+    for(unsigned i=0;i<128;i++){
+        unsigned at=(start+i)%128;
+        if(map_transforms[at].program==program&&map_transforms[at].target==target)return true;
+        if(!map_transforms[at].program||map_transforms[at].program==program){slot=at;break;}
+    }
+    GLint view=live_location(program,U_VIEW),proj=live_location(program,U_PROJECTION);
+    GLint inverse=live_location(program,U_MAP_INVERSE),viewport=live_location(program,U_MAP_VIEWPORT);
+    if(view<0||proj<0||inverse<0||viewport<0||live.width<=0||live.height<=0)return false;
+    GLfloat v[16],p[16],out[16];lGetUniformfv(program,view,v);lGetUniformfv(program,proj,p);
+    if(!map_clip_inverse(v,p,out))return false;
+    lUniformMatrix4fv(inverse,1,GL_FALSE,out);lUniform2f(viewport,1.f/live.width,1.f/live.height);
+    if(slot<128){map_transforms[slot].program=program;map_transforms[slot].target=target;}
+    return true;
+}
+static bool live_map_consumer(LiveConsumer *s,GLuint program,GLint target){
+    GLint uniform=live_location(program,U_MAP_SPACE),binding=-1,buffer=0;
+    GLuint block;
+    if(uniform<0||live.map_binding<0||!live_map_binding(program,&block,&binding))return false;
+    lGetIntegeri_v(0x8a28,(GLuint)live.map_binding,&buffer); /* GL_UNIFORM_BUFFER_BINDING */
+    if(!buffer||!live_map_transform(program,target))return false;
+    s->map=true;s->map_uniform=uniform;s->map_program=program;s->map_block=block;s->map_old_binding=binding;
+    if(binding!=live.map_binding){lUniformBlockBinding(program,block,(GLuint)live.map_binding);s->map_block_changed=true;}
+    lUniform1i(uniform,1);return true;
 }
 static GLenum live_errors(unsigned *count){GLenum first=0;for(int i=0;i<16;i++){GLenum e=glGetError();if(!e)break;if(!first)first=e;(*count)++;}return first;}
 /* Check the advertised extension as well as the dispatch entry points.
@@ -88,7 +135,7 @@ static bool live_sample_locations_available(void){
 static void live_observe(void){if(live_load()){glGetIntegerv(L_DRAW_BINDING,&live.observed_fb);glGetIntegerv(GL_VIEWPORT,live.observed_view);live.observed=true;}}
 /* Direct mode observes the actual native roof target, not the previous UI pass.
    FXAA and other offscreen rendering can use different scene and UI FBOs. */
-static void live_observe_ui(void){if(live_load()){glGetIntegerv(L_DRAW_BINDING,&live.ui_fb);live.ui_observed=true;}}
+static void live_observe_ui(void){if(live_load()){glGetIntegerv(L_DRAW_BINDING,&live.ui_fb);live.ui_observed=true;live_map_transforms_reset();}}
 /* Raw same-format copies: no scissor or sRGB conversion; restore both states,
    both framebuffer bindings and the source framebuffer's read-buffer selector. */
 static bool live_copy(GLuint source,GLenum read_buffer,GLuint destination,GLbitfield bits){
@@ -192,10 +239,16 @@ static void live_sample_before(LiveConsumer *s,bool enabled,const char *flag){
     GLint view[4],fb;glGetIntegerv(GL_VIEWPORT,view);glGetIntegerv(L_DRAW_BINDING,&fb);/* Blend consumers belong to the scene pass; UI consumers belong to the
        explicitly observed native UI pass (or the scene before UI begins). */
     GLint target=live.direct_mode?((!strcmp(flag,"rakeBatchSuspicion")||!live.ui_observed)?live.observed_fb:live.ui_fb):0;
-    bool ready=enabled&&live.ready&&(!live.direct_mode||live.observed)&&fb==target&&!memcmp(view,live.view,sizeof view);lUniform1i(uniform,ready?1:0);if(!ready)return;
+    bool ready=enabled&&live.ready&&(!live.direct_mode||live.observed)&&fb==target&&!memcmp(view,live.view,sizeof view);
+    if(ready&&live.map_ready&&!live_map_consumer(s,(GLuint)program,target)){
+        /* A map texture cannot be sampled as a screen texture. Keep the
+           original overlay if a consumer lacks its native camera/block. */
+        ready=false;live.map_rejected++;live.map_rejected_program=(GLuint)program;
+    }
+    lUniform1i(uniform,ready?1:0);if(!ready)return;
     s->uniform=uniform;lUniform1i(live_location((GLuint)program,U_MASK),23);glGetIntegerv(0x84e0,&s->active);lActiveTexture(0x84c0+23);glGetIntegerv(GL_TEXTURE_BINDING_2D,&s->binding);lGetIntegeri_v(0x8919,23,&s->sampler);lBindSampler(23,0);glBindTexture(GL_TEXTURE_2D,live_primary_mask?live_primary_mask:live.mask);lActiveTexture((GLenum)s->active);s->changed=true;
     s->wall_uniform=live_location((GLuint)program,U_WALL_READY);
     if(s->wall_uniform>=0){lUniform1i(s->wall_uniform,live_wall_ready?1:0);if(live_wall_ready){lUniform1i(live_location((GLuint)program,U_WALL_MASK),22);lActiveTexture(0x84c0+22);glGetIntegerv(GL_TEXTURE_BINDING_2D,&s->wall_binding);lGetIntegeri_v(0x8919,22,&s->wall_sampler);lBindSampler(22,0);glBindTexture(GL_TEXTURE_2D,live_wall_texture);lActiveTexture((GLenum)s->active);s->wall=true;}}
 }
 static void live_consumer_before(LiveConsumer *s,bool enabled){live_sample_before(s,enabled,"rakeLiveEnabled");}
-static void live_consumer_after(LiveConsumer *s){if(!s->changed)return;lUniform1i(s->uniform,0);if(s->wall_uniform>=0)lUniform1i(s->wall_uniform,0);if(s->wall){lActiveTexture(0x84c0+22);glBindTexture(GL_TEXTURE_2D,(GLuint)s->wall_binding);lBindSampler(22,(GLuint)s->wall_sampler);}lActiveTexture(0x84c0+23);glBindTexture(GL_TEXTURE_2D,(GLuint)s->binding);lBindSampler(23,(GLuint)s->sampler);lActiveTexture((GLenum)s->active);s->changed=false;}
+static void live_consumer_after(LiveConsumer *s){if(!s->changed)return;lUniform1i(s->uniform,0);if(s->map){lUniform1i(s->map_uniform,0);if(s->map_block_changed)lUniformBlockBinding(s->map_program,s->map_block,(GLuint)s->map_old_binding);}if(s->wall_uniform>=0)lUniform1i(s->wall_uniform,0);if(s->wall){lActiveTexture(0x84c0+22);glBindTexture(GL_TEXTURE_2D,(GLuint)s->wall_binding);lBindSampler(22,(GLuint)s->wall_sampler);}lActiveTexture(0x84c0+23);glBindTexture(GL_TEXTURE_2D,(GLuint)s->binding);lBindSampler(23,(GLuint)s->sampler);lActiveTexture((GLenum)s->active);s->changed=false;}

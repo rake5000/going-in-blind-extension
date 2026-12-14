@@ -23,6 +23,13 @@ int main(void){
   }
   if(kinds[i]==1)assert(!strstr(text,"rakeWallMask"));
   if(kinds[i]==2||kinds[i]==4)assert(strstr(text,"rakeWallMask")&&strstr(text,"max(rakeHide,"));
+  if(kinds[i]!=3){
+   char mapped[65536];memcpy(mapped,text,(size_t)size+1);
+   assert(patch_map_fragment(mapped,(size_t)size,(size_t)size+1)<0&&!strcmp(mapped,text));
+   int mn=patch_map_fragment(mapped,(size_t)size,sizeof mapped);
+   assert(mn>size&&strstr(mapped,"RAKE_MAP_SAMPLE_V1")&&strstr(mapped,"rakeMapHide(rakeLiveMask)")&&strstr(mapped,"gl_DepthRange")&&strstr(mapped,"inMapSize"));
+   assert(patch_map_fragment(mapped,(size_t)mn,sizeof mapped)==mn);
+  }
   const char *marker=kinds[i]==3?"RAKE_GIB_COVERAGE_V1":(kinds[i]==2?"RAKE_LIVE_AREA_V1":(kinds[i]==4?"RAKE_LIVE_THROW_V1":"RAKE_LIVE_FOV_V1"));assert(strstr(text,marker));snprintf(path,sizeof path,"fixtures/patched-%s",names[i]);f=fopen(path,"wb");assert(f);assert(fwrite(text,1,(size_t)size,f)==(size_t)size);fclose(f);printf("PASS live shader patch: %s, capacity guard and idempotency\n",names[i]);
  }
  /* Real fixture when supplied by local game; synthetic contract otherwise.
@@ -52,6 +59,12 @@ int main(void){
  assert(rs>(int)rn&&strstr(ring,"RAKE_LIVE_GRENADE_RING_V1")&&strstr(ring,"if (rakeGrenadeRing != 0)")&&strstr(ring,"rakeWallMask")&&!strstr(ring,"rakeLiveEnabled"));
  assert(patch_source(ring,rs,sizeof ring,6)==rs);
  puts("PASS shared circle shader: independent opt-in, mask, capacity and idempotency");
+ char roof[4096]="#version 140\nvec4 wsPosition, viewSpacePosition, inMapSize;mat4 inProjMatrix;void main(){gl_Position = viewSpacePosition * inProjMatrix;}",roof_original[4096];
+ strcpy(roof_original,roof);size_t roof_n=strlen(roof);
+ assert(patch_kind("data/shaders/unified.vert")==7);
+ assert(patch_map_vertex(roof,roof_n,roof_n+1)<0&&!strcmp(roof,roof_original));
+ int mapped_roof=patch_map_vertex(roof,roof_n,sizeof roof);
+ assert(mapped_roof>(int)roof_n&&strstr(roof,"RAKE_MAP_CAPTURE_V1")&&strstr(roof,"wsPosition.xz * inMapSize.zw")&&patch_map_vertex(roof,(size_t)mapped_roof,sizeof roof)==mapped_roof);
  assert(patch_kind("data/shaders/area_highlight.frag")==2);assert(patch_kind("data/shaders/fov_mask.vert")==-1);assert(patch_kind("data/shaders/path.vert")==-1);assert(patch_kind("data/shaders/unified.frag")==3);
  char bad[128]="void main(){}";assert(patch_source(bad,strlen(bad),sizeof bad,1)<0);puts("PASS area shader masked; path and FOV vertex shaders unchanged");return 0;
 }

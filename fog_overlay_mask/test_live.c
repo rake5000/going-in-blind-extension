@@ -22,6 +22,17 @@ static GLuint program(const char *vertex,const char *fragment){
     GLuint p=qCreateProgram();qAttachShader(p,compile(0x8b31,vertex));qAttachShader(p,compile(0x8b30,fragment));qBindFragDataLocation(p,0,"outFragColor0");qLinkProgram(p);
     GLint ok;qGetProgramiv(p,0x8b82,&ok);if(!ok){char log[8192];qGetProgramInfoLog(p,sizeof log,NULL,log);puts(log);}assert(ok);return p;
 }
+/* Compile the map-instrumented versions of the same native fixtures.
+   Shared fragments must still link without a new vertex varying. */
+static GLuint map_program(const char *vertex,const char *fragment,bool unified){
+    char v[65536],f[65536];assert(strlen(vertex)<sizeof v&&strlen(fragment)<sizeof f);
+    strcpy(v,vertex);strcpy(f,fragment);
+    if(unified)assert(patch_map_vertex(v,strlen(v),sizeof v)>0);
+    assert(patch_map_fragment(f,strlen(f),sizeof f)>0);
+    GLuint p=program(v,f);
+    assert(lGetUniformLocation(p,"rakeMapSpace")>=0);
+    return p;
+}
 static bool recording;
 static bool depth_scene;
 static bool force_seen;
@@ -55,6 +66,126 @@ static void mock_roofs(bool floor,int selector,void *shader){
     lUniformMatrix3x4fv(model,1,GL_FALSE,matrix);input(mock_roof_program,2,0,1);if(mock_roof_value>=0){unsigned char v=(unsigned char)mock_roof_value;glTexSubImage2D(GL_TEXTURE_2D,0,0,0,1,1,GL_RED,GL_UNSIGNED_BYTE,&v);}draw(false,1);
     input(mock_roof_program,2,1,1);draw(false,1);/* An overlapping explored roof must not erase the concealed one. */
     matrix[3]+=mock_roof_step;lUniformMatrix3x4fv(model,1,GL_FALSE,matrix);draw(false,1);roofs_post(&nested,NULL);
+}
+static void mock_map_roofs(bool floor,int selector,void *shader){
+    assert(selector==2&&wall_replay&&live.direct_mode);
+    mock_roof_calls++;
+    GLfloat model[12]={0};model[7]=floor?0.f:1.f;
+    GLint loc;memcpy(&loc,(const char*)shader+0x10,4);
+    lUniformMatrix3x4fv(loc,1,GL_FALSE,model);
+    input(mock_roof_program,2,0,1);draw(false,1);
+}
+static void map_camera(GLuint program,float tilt,bool perspective){
+    /* Native row-vector convention, Y is vertical. The raised roof moves
+       horizontally in the tilted screen view but not in map coordinates. */
+    GLfloat view[16]={1,tilt,0,0, 0,0,1,0, 0,.25f,0,0, 0,0,0,1};
+    GLfloat proj[16]={1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+    if(perspective)proj[14]=.8f;
+    lUniformMatrix4fv(lGetUniformLocation(program,"inViewMatrix"),1,GL_FALSE,view);
+    lUniformMatrix4fv(lGetUniformLocation(program,"inProjMatrix"),1,GL_FALSE,proj);
+}
+static void map_regression(const char *roof_fragment,int width,int height,const DK2ML_API *test_api){
+    assert(live_map_api_ready());
+    const char *roof_vertex=
+        "#version 140\n#extension GL_ARB_compatibility : enable\n"
+        "#define highp\n#define mediump\n#define lowp\n" RAKE_UNIFORM_BLOCK
+        "uniform mat3x4 inModelMatrix;uniform mat4 inViewMatrix,inProjMatrix;"
+        "out vec4 pxMapTexCoords;\n"
+        "void main(){vec4 wsPosition=vec4(gl_Vertex.x*.375-.375,inModelMatrix[1].w,gl_Vertex.y*.75,1);"
+        "vec4 viewSpacePosition=wsPosition * inViewMatrix;"
+        "pxMapTexCoords=vec4(wsPosition.xz * inMapSize.zw+.5,0,0);"
+        "gl_Position = viewSpacePosition * inProjMatrix;}";
+    char v[65536];strcpy(v,roof_vertex);assert(patch_map_vertex(v,strlen(v),sizeof v)>0);
+    mock_roof_program=program(v,roof_fragment);
+    GLint model=lGetUniformLocation(mock_roof_program,"inModelMatrix");
+    assert(model>=0&&lGetUniformLocation(mock_roof_program,"rakeMapCapture")>=0);
+    unsigned char shader[0x14]={0};memcpy(shader,&mock_roof_program,4);memcpy(shader+0x10,&model,4);
+    const char *consumer_vertex=
+        "#version 140\n#extension GL_ARB_compatibility : enable\n"
+        "uniform mat4 inViewMatrix,inProjMatrix;uniform vec4 marker;"
+        "void main(){vec4 ws=vec4(gl_Vertex.x*.9,marker.x,gl_Vertex.y*.9,1);gl_Position=ws * inViewMatrix * inProjMatrix;}";
+    char consumer_fragment[65536]="#version 140\n#define highp\n#define mediump\n#define lowp\nout vec4 outFragColor0;void main(){outFragColor0=vec4(1);}";
+    assert(patch_source(consumer_fragment,strlen(consumer_fragment),sizeof consumer_fragment,2)>0);
+    GLuint consumer=map_program(consumer_vertex,consumer_fragment,false);
+    const char *other_vertex="#version 140\n#extension GL_ARB_compatibility : enable\nvoid main(){gl_Position=gl_Vertex;}";
+    GLuint other=map_program(other_vertex,consumer_fragment,false);
+    GLuint roof_block=lGetUniformBlockIndex(mock_roof_program,"uniforms");
+    GLuint consumer_block=lGetUniformBlockIndex(consumer,"uniforms"),other_block=lGetUniformBlockIndex(other,"uniforms");
+    assert(roof_block!=0xffffffffu&&consumer_block!=0xffffffffu&&other_block!=0xffffffffu);
+    GLint block_size=0;lGetActiveUniformBlockiv(mock_roof_program,roof_block,0x8a40,&block_size);
+    assert(block_size>=16);
+    GLfloat *data=calloc(1,(size_t)block_size);assert(data);
+    data[0]=data[1]=2.f;data[2]=data[3]=.5f;
+    void (APIENTRY *gen)(GLsizei,GLuint*)=(void*)wglGetProcAddress("glGenBuffers");
+    void (APIENTRY *upload)(GLenum,intptr_t,const void*,GLenum)=(void*)wglGetProcAddress("glBufferData");
+    void (APIENTRY *bind_base)(GLenum,GLuint,GLuint)=(void*)wglGetProcAddress("glBindBufferBase");
+    assert(gen&&upload&&bind_base);
+    GLuint ubo;gen(1,&ubo);lBindBuffer(0x8a11,ubo);upload(0x8a11,block_size,data,0x88e4);free(data);
+    bind_base(0x8a11,3,ubo);bind_base(0x8a11,4,ubo);
+    lUniformBlockBinding(mock_roof_program,roof_block,3);
+    lUniformBlockBinding(consumer,consumer_block,4);
+    lUniformBlockBinding(other,other_block,4);
+    lBindBuffer(0x8a11,0);
+
+    /* A singular camera must never be treated as a valid transform. */
+    GLfloat zero[16]={0},identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},inverse[16];
+    assert(!map_clip_inverse(zero,identity,inverse)&&map_clip_inverse(identity,identity,inverse));
+    assert(!memcmp(identity,inverse,sizeof identity));
+
+    api=test_api;enable_setting.value=true;performance.direct_roofs=true;
+    separate_guarded_paths=true;wall_render_roofs=mock_map_roofs;force_seen=false;
+    recording=true;glViewport(0,0,width,height);lBindFramebuffer(L_DRAW,0);lBindFramebuffer(L_READ,0);
+    lActiveTexture(0x84c0);lBindSampler(0,0);
+    glDepthRange(.2,.8);
+    DK2ML_Regs solid={0},roof={0};roof.rcx=1;roof.rdx=2;roof.r8=(uintptr_t)shader;
+    for(int variant=0;variant<3;variant++){
+        float tilt=variant?.5f:0.f;
+        bool perspective=variant==2;
+        qUseProgram(mock_roof_program);map_camera(mock_roof_program,tilt,perspective);
+        lUniformMatrix3x4fv(model,1,GL_FALSE,(const GLfloat[12]){0});
+        lUniform1i(lGetUniformLocation(mock_roof_program,"inTex5"),0);
+        glEnable(GL_SCISSOR_TEST);glScissor(0,0,1,1);
+        glEnable(GL_CULL_FACE);glEnable(GL_DEPTH_TEST);glEnable(GL_STENCIL_TEST);
+        unsigned prior_calls=mock_roof_calls;
+        assert(solid_pre(&solid,NULL)==DK2ML_CALL_ORIGINAL);
+        roofs_pre(&roof,NULL);assert(roof.scratch[0]);roofs_post(&roof,NULL);solid_post(&solid,NULL);
+        assert(wall_roofs.valid&&wall_roofs.map_mode&&wall_roofs.samples==0&&mock_roof_calls==prior_calls+2);
+        assert(wall_roofs.width==FOM_MAP_SIZE&&wall_roofs.height==FOM_MAP_SIZE);
+        assert(roof_direct_finish()&&live.map_ready&&live.copies==0&&live.map_binding==3);
+        GLint restored[4],map_flag=-1,restored_fb;
+        glGetIntegerv(GL_VIEWPORT,restored);glGetIntegerv(L_DRAW_BINDING,&restored_fb);
+        lGetUniformiv(mock_roof_program,lGetUniformLocation(mock_roof_program,"rakeMapCapture"),&map_flag);
+        assert(restored[0]==0&&restored[1]==0&&restored[2]==width&&restored[3]==height&&restored_fb==0&&map_flag==0);
+        assert(glIsEnabled(GL_SCISSOR_TEST)&&glIsEnabled(GL_CULL_FACE)&&glIsEnabled(GL_DEPTH_TEST)&&glIsEnabled(GL_STENCIL_TEST));
+        unsigned char hidden=0,seen=255;
+        lBindFramebuffer(L_READ,wall_roofs.resolve);glReadBuffer(L_COLOR);
+        glReadPixels(FOM_MAP_SIZE/4,FOM_MAP_SIZE/2,1,1,GL_RED,GL_UNSIGNED_BYTE,&hidden);
+        glReadPixels(3*FOM_MAP_SIZE/4,FOM_MAP_SIZE/2,1,1,GL_RED,GL_UNSIGNED_BYTE,&seen);
+        lBindFramebuffer(L_READ,0);assert(hidden>250&&seen<5);
+        glDisable(GL_SCISSOR_TEST);glDisable(GL_CULL_FACE);glDisable(GL_DEPTH_TEST);glDisable(GL_STENCIL_TEST);
+        live_observe_ui();
+        qUseProgram(consumer);map_camera(consumer,tilt,perspective);
+        qUniform4f(lGetUniformLocation(consumer,"marker"),variant==2?.25f:0.f,0,0,0);
+        glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+        area_scope=1;draw(false,1);area_scope=0;
+        unsigned char left[4],right[4];
+        glReadPixels(width*3/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,left);
+        glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);
+        assert(left[0]<5&&right[0]>245&&live.map_rejected==0);
+        GLint binding=-1,enabled=-1;
+        lGetActiveUniformBlockiv(consumer,consumer_block,0x8a3f,&binding);
+        lGetUniformiv(consumer,lGetUniformLocation(consumer,"rakeMapSpace"),&enabled);
+        assert(binding==4&&enabled==0);
+        /* Disabled or unscoped draws and unknown projections remain vanilla. */
+        glClear(GL_COLOR_BUFFER_BIT);area_scope=1;enable_setting.value=false;draw(false,1);enable_setting.value=true;area_scope=0;
+        glReadPixels(width*3/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,left);assert(left[0]>245);
+        qUseProgram(other);glClear(GL_COLOR_BUFFER_BIT);area_scope=1;draw(false,1);area_scope=0;
+        glReadPixels(width*3/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,left);assert(left[0]>245&&live.map_rejected==1);
+        glDisable(GL_BLEND);assert(glGetError()==GL_NO_ERROR);
+    }
+    glDepthRange(0,1);wall_reset();live.ready=false;separate_guarded_paths=false;performance.direct_roofs=false;recording=false;api=NULL;
+    puts("PASS map-space floor/roof union: top-down, tilted and projective raised overlays; native depth range, no MSAA resolve, hidden/revealed pixels, shared-fragment fallback and restored GL state");
 }
 static int not_focused(void){return 0;}
 static unsigned perf_result_reads;
@@ -115,8 +246,19 @@ int main(int argc,char **argv){
     for(int i=0;i<4;i++){char source[65536];FILE *f=fopen(fixtures[i],"rb");assert(f);size_t n=fread(source,1,sizeof source-1,f);source[n]=0;fclose(f);compile(i==3?0x8b31:0x8b30,source);}puts("PASS actual GIB branch shader and actual original/GIB FOV shaders compile on driver");
     char path_vertex[65536],path_fragment[65536],area_vertex[65536],area_fragment[65536];const char *more[]={"path.vert","grenade-path.frag","unified.vert","patched-0-area_highlight.frag"};char *buffers[]={path_vertex,path_fragment,area_vertex,area_fragment};
     for(int i=0;i<4;i++){char name[200];snprintf(name,sizeof name,"gl-fixtures/%s",more[i]);FILE *f=fopen(name,"rb");assert(f);size_t n=fread(buffers[i],1,65535,f);buffers[i][n]=0;fclose(f);}
-    program(path_vertex,path_fragment);program(area_vertex,area_fragment);FILE *ellipse=fopen("gl-fixtures/area-ellipse.frag","rb");assert(ellipse);size_t en=fread(area_fragment,1,65535,ellipse);area_fragment[en]=0;fclose(ellipse);program(area_vertex,area_fragment);
-    puts("PASS actual grenade path and circular/elliptical area shader pairs compile and link without vertex modifications");
+    program(path_vertex,path_fragment);program(area_vertex,area_fragment);
+    map_program(path_vertex,path_fragment,false);map_program(area_vertex,area_fragment,true);
+    FILE *ellipse=fopen("gl-fixtures/area-ellipse.frag","rb");assert(ellipse);size_t en=fread(area_fragment,1,65535,ellipse);area_fragment[en]=0;fclose(ellipse);program(area_vertex,area_fragment);map_program(area_vertex,area_fragment,true);
+    puts("PASS actual grenade path and circular/elliptical area shader pairs compile and link in screen and map modes");
+    {
+        char fv[65536],ff[65536];FILE *f=fopen(fixtures[3],"rb");assert(f);
+        size_t n=fread(fv,1,65535,f);fv[n]=0;fclose(f);
+        for(int i=1;i<=2;i++){
+            f=fopen(fixtures[i],"rb");assert(f);n=fread(ff,1,65535,f);ff[n]=0;fclose(f);
+            map_program(fv,ff,false);
+        }
+        puts("PASS native and GIB FOV shader pairs link with map sampling");
+    }
     const char *sus_variants[]={"plain","fog"};
     for(int i=0;i<2;i++){
         char name[200],sv[65536],sf[65536];snprintf(name,sizeof name,"gl-fixtures/suspicion-%s.vert",sus_variants[i]);FILE *vf=fopen(name,"rb");
@@ -124,12 +266,12 @@ int main(int argc,char **argv){
         size_t vn=fread(sv,1,sizeof sv-1,vf);sv[vn]=0;fclose(vf);
         snprintf(name,sizeof name,"gl-fixtures/suspicion-%s.frag",sus_variants[i]);FILE *ff=fopen(name,"rb");assert(ff);
         size_t fn=fread(sf,1,sizeof sf-1,ff);sf[fn]=0;fclose(ff);
-        program(sv,sf);printf("PASS actual suspicion shader pair (%s) compiles and links\n",sus_variants[i]);
+        program(sv,sf);map_program(sv,sf,true);printf("PASS actual suspicion shader pair (%s) compiles and links in both modes\n",sus_variants[i]);
     }
     {
         char bv[65536],bf[65536];FILE *v=fopen("gl-fixtures/batch-unified.vert","rb"),*f=fopen("gl-fixtures/batch-unified.frag","rb");assert(v&&f);
         size_t vn=fread(bv,1,sizeof bv-1,v),fn=fread(bf,1,sizeof bf-1,f);bv[vn]=0;bf[fn]=0;fclose(v);fclose(f);
-        GLuint bp=program(bv,bf);assert(lGetUniformLocation(bp,"rakeBatchSuspicion")>=0);
+        GLuint bp=program(bv,bf);assert(lGetUniformLocation(bp,"rakeBatchSuspicion")>=0);map_program(bv,bf,true);
         f=fopen("gl-fixtures/batch-unified-unrelated.frag","rb");assert(f);fn=fread(bf,1,sizeof bf-1,f);bf[fn]=0;fclose(f);compile(0x8b30,bf);
         puts("PASS real unified batch variant compiles and links; unrelated lit variant compiles");
     }
@@ -409,6 +551,7 @@ int main(int argc,char **argv){
     glFinish();/* Offline fixture only: the live profiler never waits. */
     perf_poll();assert(!performance.ring[perf_slot].pending&&perf_result_reads==2);pGetQueryObjectui64v=real_perf_get;performance.frames=30;perf_frame(true);assert(performance.active>=0);int abandoned=performance.active;assert(perf_begin(P_ROOF)>=0);perf_submit();assert(!performance.ring[abandoned].pending);performance.enabled=false;perf_frame(true);assert(performance.active<0&&perf_begin(P_ROOF)<0);assert(glGetError()==GL_NO_ERROR);
     puts("PASS optional timestamp profiler: unavailable results never read, completed results consumed, abandoned samples discarded, no queries when disabled");
+    map_regression(patched,width,height,&probe_api);
     free(reference);free(actual);free(reference_stencil);free(actual_stencil);free(reference_depth);free(actual_depth);
     wglMakeCurrent(NULL,NULL);wglDeleteContext(ctx);ReleaseDC(window,dc);DestroyWindow(window);puts("No game launched or controlled.");return 0;
 }

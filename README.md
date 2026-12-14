@@ -11,3 +11,5 @@ Build and validate locally; do not trigger GitHub Actions. Use the unified local
 ## License
 
 Rake5000 source, tests and build scripts use [PolyForm Noncommercial 1.0.0](PolyForm-Noncommercial-1.0.0.txt). See [LICENSE](LICENSE) for the required copyright notice. The bundled DK2 Modloader SDK header retains its MIT license. Base game and Going In Blind assets are not covered by this license.
+
+On the guarded 1.14-B renderer, 0.9.22-dev uses a camera-independent map-space concealment texture for the existing overlay consumers. The single-sample 2048-square mask reuses native fog and interior coverage; older renderer contracts retain screen-space masking. This candidate requires local graphics and tilted-camera validation.

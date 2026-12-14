@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include "../roof_fog_diagnostic/coverage_patch.h"
+#include "map_shader.h"
 static int patch_kind(const char *path){
     if(!path)return -1;const char *name=path;for(const char *q=path;*q;q++)if(*q=='/'||*q=='\\')name=q+1;
     if(!strcmp(name,"fov_mask_falloff.frag"))return 1;
@@ -12,6 +13,7 @@ static int patch_kind(const char *path){
     if(!strcmp(name,"downscaleUI.frag"))return 4;
     if(!strcmp(name,"suspicion_zones.frag"))return 5;
     if(!strcmp(name,"sound_circle.frag"))return 6;
+    if(!strcmp(name,"unified.vert"))return 7;
     return -1;
 }
 static int patch_alpha(char *text,size_t length,size_t capacity,const char *flag,const char *marker){
