@@ -33,6 +33,51 @@ static GLuint map_program(const char *vertex,const char *fragment,bool unified){
     assert(lGetUniformLocation(p,"rakeMapSpace")>=0);
     return p;
 }
+/* Keep the pre-existing scene-copy fixture independent of the new shader
+   links. Run these links after all legacy graphics checks. */
+static void map_native_fixture_regression(void){
+    static const struct {const char *vertex,*fragment;bool unified,optional;} pairs[]={
+        {"fov-mask.vert","patched-0-fov_mask_falloff.frag",false,false},
+        {"fov-mask.vert","patched-1-fov_mask_falloff.frag",false,false},
+        {"path.vert","grenade-path.frag",false,false},
+        {"unified.vert","patched-0-area_highlight.frag",true,false},
+        {"unified.vert","area-ellipse.frag",true,false},
+        {"suspicion-plain.vert","suspicion-plain.frag",true,true},
+        {"suspicion-fog.vert","suspicion-fog.frag",true,true},
+        {"batch-unified.vert","batch-unified.frag",true,false}
+    };
+    for(unsigned i=0;i<sizeof pairs/sizeof pairs[0];i++){
+        char name[256],v[65536],f[65536];
+        snprintf(name,sizeof name,"gl-fixtures/%s",pairs[i].vertex);
+        FILE *vf=fopen(name,"rb");
+        if(!vf&&pairs[i].optional)continue;
+        assert(vf);
+        size_t vn=fread(v,1,sizeof v-1,vf);v[vn]=0;fclose(vf);
+        snprintf(name,sizeof name,"gl-fixtures/%s",pairs[i].fragment);
+        FILE *ff=fopen(name,"rb");assert(ff);
+        size_t fn=fread(f,1,sizeof f-1,ff);f[fn]=0;fclose(ff);
+        map_program(v,f,pairs[i].unified);
+    }
+    puts("PASS native map-space shader pairs compile and link");
+}
+/* Preserve the assertion and report the exact existing rejection reason.
+   Do not silently skip a failed MSAA scene-copy regression. */
+static void require_surface_start(DK2ML_Regs *regs){
+    int result=solid_pre(regs,NULL);
+    if(result!=DK2ML_CALL_ORIGINAL||!regs->scratch[0]){
+        GLint fb=0,viewport[4]={0};
+        glGetIntegerv(L_DRAW_BINDING,&fb);glGetIntegerv(GL_VIEWPORT,viewport);
+        printf("FAIL scene-copy initialization: reason=%d result=%d scratch=%llu observed=%d direct=%d enabled=%d broken=%d phase=%d samples=%d depth=%d stencil=%d format=0x%x fb=%d observed-fb=%d viewport=%d,%d,%d,%d ARB-sample-locations=%d checked=%d entry-error=0x%x allocation-error=0x%x copy-error=0x%x\n",
+               live.failure,result,(unsigned long long)regs->scratch[0],live.observed,live.direct_mode,enable_setting.value,live.broken,live.phase,
+               live.samples,live.depth,live.stencil,(unsigned)live.format,fb,live.observed_fb,viewport[0],viewport[1],viewport[2],viewport[3],
+               live.sample_locations_supported,live.sample_locations_checked,(unsigned)live.entry_error,(unsigned)live.allocation_error,(unsigned)live.copy_error);
+        if(live.failure==4&&live.sample_locations_supported){
+            GLint programmed=0,grid=0;lGetFramebufferParameteriv(L_DRAW,0x9342,&programmed);lGetFramebufferParameteriv(L_DRAW,0x9343,&grid);
+            printf("FAIL scene-copy sample locations: programmed=%d grid=%d GL-error=0x%x\n",programmed,grid,(unsigned)glGetError());
+        }
+    }
+    assert(result==DK2ML_CALL_ORIGINAL&&regs->scratch[0]);
+}
 static bool recording;
 static bool depth_scene;
 static bool force_seen;
@@ -246,19 +291,8 @@ int main(int argc,char **argv){
     for(int i=0;i<4;i++){char source[65536];FILE *f=fopen(fixtures[i],"rb");assert(f);size_t n=fread(source,1,sizeof source-1,f);source[n]=0;fclose(f);compile(i==3?0x8b31:0x8b30,source);}puts("PASS actual GIB branch shader and actual original/GIB FOV shaders compile on driver");
     char path_vertex[65536],path_fragment[65536],area_vertex[65536],area_fragment[65536];const char *more[]={"path.vert","grenade-path.frag","unified.vert","patched-0-area_highlight.frag"};char *buffers[]={path_vertex,path_fragment,area_vertex,area_fragment};
     for(int i=0;i<4;i++){char name[200];snprintf(name,sizeof name,"gl-fixtures/%s",more[i]);FILE *f=fopen(name,"rb");assert(f);size_t n=fread(buffers[i],1,65535,f);buffers[i][n]=0;fclose(f);}
-    program(path_vertex,path_fragment);program(area_vertex,area_fragment);
-    map_program(path_vertex,path_fragment,false);map_program(area_vertex,area_fragment,true);
-    FILE *ellipse=fopen("gl-fixtures/area-ellipse.frag","rb");assert(ellipse);size_t en=fread(area_fragment,1,65535,ellipse);area_fragment[en]=0;fclose(ellipse);program(area_vertex,area_fragment);map_program(area_vertex,area_fragment,true);
-    puts("PASS actual grenade path and circular/elliptical area shader pairs compile and link in screen and map modes");
-    {
-        char fv[65536],ff[65536];FILE *f=fopen(fixtures[3],"rb");assert(f);
-        size_t n=fread(fv,1,65535,f);fv[n]=0;fclose(f);
-        for(int i=1;i<=2;i++){
-            f=fopen(fixtures[i],"rb");assert(f);n=fread(ff,1,65535,f);ff[n]=0;fclose(f);
-            map_program(fv,ff,false);
-        }
-        puts("PASS native and GIB FOV shader pairs link with map sampling");
-    }
+    program(path_vertex,path_fragment);program(area_vertex,area_fragment);FILE *ellipse=fopen("gl-fixtures/area-ellipse.frag","rb");assert(ellipse);size_t en=fread(area_fragment,1,65535,ellipse);area_fragment[en]=0;fclose(ellipse);program(area_vertex,area_fragment);
+    puts("PASS actual grenade path and circular/elliptical area shader pairs compile and link without vertex modifications");
     const char *sus_variants[]={"plain","fog"};
     for(int i=0;i<2;i++){
         char name[200],sv[65536],sf[65536];snprintf(name,sizeof name,"gl-fixtures/suspicion-%s.vert",sus_variants[i]);FILE *vf=fopen(name,"rb");
@@ -266,12 +300,12 @@ int main(int argc,char **argv){
         size_t vn=fread(sv,1,sizeof sv-1,vf);sv[vn]=0;fclose(vf);
         snprintf(name,sizeof name,"gl-fixtures/suspicion-%s.frag",sus_variants[i]);FILE *ff=fopen(name,"rb");assert(ff);
         size_t fn=fread(sf,1,sizeof sf-1,ff);sf[fn]=0;fclose(ff);
-        program(sv,sf);map_program(sv,sf,true);printf("PASS actual suspicion shader pair (%s) compiles and links in both modes\n",sus_variants[i]);
+        program(sv,sf);printf("PASS actual suspicion shader pair (%s) compiles and links\n",sus_variants[i]);
     }
     {
         char bv[65536],bf[65536];FILE *v=fopen("gl-fixtures/batch-unified.vert","rb"),*f=fopen("gl-fixtures/batch-unified.frag","rb");assert(v&&f);
         size_t vn=fread(bv,1,sizeof bv-1,v),fn=fread(bf,1,sizeof bf-1,f);bv[vn]=0;bf[fn]=0;fclose(v);fclose(f);
-        GLuint bp=program(bv,bf);assert(lGetUniformLocation(bp,"rakeBatchSuspicion")>=0);map_program(bv,bf,true);
+        GLuint bp=program(bv,bf);assert(lGetUniformLocation(bp,"rakeBatchSuspicion")>=0);
         f=fopen("gl-fixtures/batch-unified-unrelated.frag","rb");assert(f);fn=fread(bf,1,sizeof bf-1,f);bf[fn]=0;fclose(f);compile(0x8b30,bf);
         puts("PASS real unified batch variant compiles and links; unrelated lit variant compiles");
     }
@@ -290,7 +324,7 @@ int main(int argc,char **argv){
     glEnable(GL_SCISSOR_TEST);glScissor(6,0,1,4);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);input(plain,0,0,.5f);draw(true,1);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);
     glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,reference);glReadPixels(0,0,width,height,GL_STENCIL_INDEX,GL_UNSIGNED_BYTE,reference_stencil);if(msaa)glReadPixels(0,0,width,height,GL_DEPTH_COMPONENT,GL_FLOAT,reference_depth);
     qUseProgram(p);live_observe();if(srgb){GLint enc,buf,cap;glGetIntegerv(GL_DRAW_BUFFER,&buf);glGetIntegerv(0x8dba,&cap);lGetFramebufferAttachmentParameteriv(L_DRAW,GL_BACK_LEFT,0x8210,&enc);printf("sRGB source: draw=0x%x encoding=0x%x capable=%d enabled=%d\n",buf,enc,cap,glIsEnabled(0x8db9));}
-    DK2ML_Regs solid={0};assert(solid_pre(&solid,NULL)==DK2ML_CALL_ORIGINAL&&solid.scratch[0]);recording=true;scene(p);solid_post(&solid,NULL);assert(!live.phase&&live.valid);
+    DK2ML_Regs solid={0};require_surface_start(&solid);recording=true;scene(p);solid_post(&solid,NULL);assert(!live.phase&&live.valid);
     DK2ML_Regs blend={0},batch={0};assert(blend_pre(&blend,NULL)==DK2ML_CALL_ORIGINAL);assert(batch_pre(&batch,NULL)==DK2ML_CALL_ORIGINAL&&batch.scratch[0]);
     glEnable(GL_SCISSOR_TEST);glScissor(6,0,1,4);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);input(p,0,0,.5f);draw(true,1);glDisable(GL_BLEND);glDisable(GL_SCISSOR_TEST);
     batch_post(&batch,NULL);blend_post(&blend,NULL);assert(live_finish());
@@ -432,7 +466,7 @@ int main(int argc,char **argv){
     enable_setting.value=false;glClear(GL_COLOR_BUFFER_BIT);fov_scope=1;draw(false,1);fov_scope=0;glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);float full=.9f;if(srgb&&(live.format==0x8c43||live.format==0x8c41))full=1.055f*powf(full,1.f/2.4f)-.055f;for(int i=0;i<32;i++)assert(fabsf(output[i*4+2]-full*255.f)<3);
     assert(glGetError()==GL_NO_ERROR);
     puts("PASS actual native FOV consumer: hidden interior suppressed, outdoor/revealed areas retained, fractional alpha respected; disable immediately restores original FOV");
-    GLuint mirror=live.mirror,mask_name=live.mask;enable_setting.value=true;force_seen=true;qUseProgram(p);assert(solid_pre(&solid,NULL)==DK2ML_CALL_ORIGINAL&&solid.scratch[0]);scene(p);solid_post(&solid,NULL);assert(live_finish());wall_finish();assert(!live_wall_ready);assert(live.mirror==mirror&&live.mask==mask_name&&live.phases==1&&live.copies==(msaa?3u:2u));
+    GLuint mirror=live.mirror,mask_name=live.mask;enable_setting.value=true;force_seen=true;qUseProgram(p);require_surface_start(&solid);scene(p);solid_post(&solid,NULL);assert(live_finish());wall_finish();assert(!live_wall_ready);assert(live.mirror==mirror&&live.mask==mask_name&&live.phases==1&&live.copies==(msaa?3u:2u));
     lBindFramebuffer(L_READ,live.resolve);glReadBuffer(L_COLOR);glReadPixels(0,0,8,4,GL_RED,GL_UNSIGNED_BYTE,mask);lBindFramebuffer(L_READ,(GLuint)read);for(int i=0;i<32;i++)assert(mask[i]==0);
     qUseProgram(fov_program);glDisable(GL_DEPTH_TEST);glDisable(GL_STENCIL_TEST);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glClear(GL_COLOR_BUFFER_BIT);fov_scope=1;draw(false,1);fov_scope=0;glReadPixels(0,0,8,4,GL_RGBA,GL_UNSIGNED_BYTE,output);for(int i=0;i<32;i++)assert(fabsf(output[i*4+2]-full*255.f)<3);
     assert(glGetError()==GL_NO_ERROR);puts("PASS next-frame exploration clears old coverage, GPU resources reused, re-enable uses fresh mask; inherited sampler/texture/active unit restored");
@@ -479,8 +513,8 @@ int main(int argc,char **argv){
     lBindFramebuffer(L_READ,wall_roofs.resolve);glReadBuffer(L_COLOR);glReadPixels(0,0,8,4,GL_RED,GL_UNSIGNED_BYTE,wall_pixels);lBindFramebuffer(L_READ,(GLuint)read);for(int i=0;i<32;i++)assert(!wall_pixels[i]);
     solid_pre(&solid,NULL);assert(!live.ready&&!live_primary_mask&&!wall_roofs.valid);assert(!roof_direct_finish()&&!live.ready);/* Missing fresh geometry never reuses the old mask. */
     glViewport(0,0,width/2,height/2);live_observe();solid_pre(&solid,NULL);qUseProgram(mock_roof_program);roofs_pre(&roof_regs,NULL);roofs_post(&roof_regs,NULL);assert(roof_direct_finish()&&wall_roofs.width==width/2&&wall_roofs.height==height/2);assert(live.allocated_width==width&&live.allocated_height==height);
-    performance.direct_roofs=false;qUseProgram(p);assert(solid_pre(&solid,NULL)==DK2ML_CALL_ORIGINAL&&solid.scratch[0]);scene(p);solid_post(&solid,NULL);assert(live_finish()&&!live_primary_mask&&live.allocated_width==width/2&&live.allocated_height==height/2);
-    glViewport(0,0,width,height);live_observe();qUseProgram(p);assert(solid_pre(&solid,NULL)==DK2ML_CALL_ORIGINAL&&solid.scratch[0]);scene(p);solid_post(&solid,NULL);assert(live_finish()&&live.allocated_width==width&&live.allocated_height==height);api=NULL;force_seen=false;
+    performance.direct_roofs=false;qUseProgram(p);require_surface_start(&solid);scene(p);solid_post(&solid,NULL);assert(live_finish()&&!live_primary_mask&&live.allocated_width==width/2&&live.allocated_height==height/2);
+    glViewport(0,0,width,height);live_observe();qUseProgram(p);require_surface_start(&solid);scene(p);solid_post(&solid,NULL);assert(live_finish()&&live.allocated_width==width&&live.allocated_height==height);api=NULL;force_seen=false;
     assert(glGetError()==GL_NO_ERROR);puts("PASS direct roof mode: floor/roof union, zero scene transfers, one MSAA mask resolve, unchanged full-frame color/depth/stencil, all consumers/walking/disable/exploration/export, fresh-mask guard and resized return to surface mode");
     /* On the same MSAA context force the standard route, including the
        transition from the existing aligned framebuffer at the same size. */
@@ -551,6 +585,7 @@ int main(int argc,char **argv){
     glFinish();/* Offline fixture only: the live profiler never waits. */
     perf_poll();assert(!performance.ring[perf_slot].pending&&perf_result_reads==2);pGetQueryObjectui64v=real_perf_get;performance.frames=30;perf_frame(true);assert(performance.active>=0);int abandoned=performance.active;assert(perf_begin(P_ROOF)>=0);perf_submit();assert(!performance.ring[abandoned].pending);performance.enabled=false;perf_frame(true);assert(performance.active<0&&perf_begin(P_ROOF)<0);assert(glGetError()==GL_NO_ERROR);
     puts("PASS optional timestamp profiler: unavailable results never read, completed results consumed, abandoned samples discarded, no queries when disabled");
+    map_native_fixture_regression();
     map_regression(patched,width,height,&probe_api);
     free(reference);free(actual);free(reference_stencil);free(actual_stencil);free(reference_depth);free(actual_depth);
     wglMakeCurrent(NULL,NULL);wglDeleteContext(ctx);ReleaseDC(window,dc);DestroyWindow(window);puts("No game launched or controlled.");return 0;
