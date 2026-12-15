@@ -49,8 +49,15 @@ static void trace_shader_program(GLuint program){
 
 /* Manual one-pixel draw attribution. No readbacks on ordinary frames.
    Sample the same default-framebuffer pixel before/after each native draw. */
-static struct {bool down,active;double u,v;unsigned draws,changes;const char *phase;uintptr_t base;} suspicion_trace;
-static uint64_t suspicion_trace_pixel(void){
+static struct {bool down,active;double u,v;unsigned draws,changes,area_reports;const char *phase;uintptr_t base;} suspicion_trace;
+/* Keep the existing 32-bit texture name and encode the optional stencil
+   reading in the unused upper scratch bits. Zero means unavailable. */
+static uint64_t trace_pack_texture_stencil(GLuint texture,int stencil){
+    return (uint64_t)texture|((uint64_t)(stencil+1)<<32);
+}
+static int trace_unpack_stencil(uint64_t packed){return (int)(packed>>32)-1;}
+static uint64_t suspicion_trace_pixel(int *stencil){
+    if(stencil)*stencil=-1;
     if(!suspicion_trace.active||!capture_load())return 0;
     GLint fb=0,view[4]={0};glGetIntegerv(L_DRAW_BINDING,&fb);glGetIntegerv(GL_VIEWPORT,view);
     if(fb!=0||view[2]<=0||view[3]<=0)return 0;
@@ -59,13 +66,22 @@ static uint64_t suspicion_trace_pixel(void){
     if(x>=view[0]+view[2])x=view[0]+view[2]-1;
     if(y>=view[1]+view[3])y=view[1]+view[3]-1;
     unsigned char rgba[4]={0};ReadState state;read_begin(&state,true);
-    glReadPixels(x,y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba);read_end(&state);
+    glReadPixels(x,y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
+    if(stencil){
+        GLint bits=0;glGetIntegerv(GL_STENCIL_BITS,&bits);
+        if(bits>0&&bits<=8){
+            unsigned char value=0;
+            glReadPixels(x,y,1,1,GL_STENCIL_INDEX,GL_UNSIGNED_BYTE,&value);
+            *stencil=value;
+        }
+    }
+    read_end(&state);
     return 0x100000000ull|((uint64_t)rgba[0]<<24)|((uint64_t)rgba[1]<<16)|((uint64_t)rgba[2]<<8)|rgba[3];
 }
 static void suspicion_trace_phase(const char *phase){
     if(!suspicion_trace.active)return;
-    suspicion_trace.phase=phase;uint64_t pixel=suspicion_trace_pixel();
-    if(pixel)api->Log("GIB PIXEL phase=%s rgba=%08x",phase,(unsigned)pixel);
+    suspicion_trace.phase=phase;int stencil=-1;uint64_t pixel=suspicion_trace_pixel(&stencil);
+    if(pixel)api->Log("GIB PIXEL phase=%s rgba=%08x stencil=%d",phase,(unsigned)pixel,stencil);
     else api->Log("GIB PIXEL phase=%s default framebuffer unavailable",phase);
 }
 static void suspicion_trace_start(void){
@@ -75,7 +91,7 @@ static void suspicion_trace_start(void){
         HWND w=WindowFromDC(wglGetCurrentDC());RECT rect;POINT point;
         if(w&&GetClientRect(w,&rect)&&GetCursorPos(&point)&&ScreenToClient(w,&point)&&rect.right>0&&rect.bottom>0&&point.x>=0&&point.x<rect.right&&point.y>=0&&point.y<rect.bottom){
             suspicion_trace.u=(point.x+.5)/rect.right;suspicion_trace.v=(point.y+.5)/rect.bottom;
-            suspicion_trace.active=true;suspicion_trace.draws=suspicion_trace.changes=0;trace_unknown_count=0;
+            suspicion_trace.active=true;suspicion_trace.draws=suspicion_trace.changes=suspicion_trace.area_reports=0;trace_unknown_count=0;
             suspicion_trace.base=(uintptr_t)GetModuleHandleW(NULL);
             api->Log("GIB PIXEL start cursor=%ld,%ld client=%ld,%ld",point.x,point.y,rect.right,rect.bottom);
             suspicion_trace_phase("game-entry");
@@ -86,11 +102,11 @@ static void suspicion_trace_start(void){
 static void suspicion_trace_draw_pre(DK2ML_Regs *r){
     r->scratch[1]=r->scratch[2]=r->scratch[3]=0;
     if(!suspicion_trace.active||wall_replay)return;
-    uint64_t before=suspicion_trace_pixel();if(!before)return;
+    int stencil=-1;uint64_t before=suspicion_trace_pixel(area_scope?&stencil:NULL);if(!before)return;
     GLint program=0;glGetIntegerv(0x8b8d,&program);
     GLint active=0,tex0=0;glGetIntegerv(0x84e0,&active);
     if(live.loaded){lActiveTexture(0x84c0);glGetIntegerv(GL_TEXTURE_BINDING_2D,&tex0);lActiveTexture((GLenum)active);}
-    r->scratch[1]=(uint32_t)tex0;
+    r->scratch[1]=trace_pack_texture_stencil((GLuint)tex0,stencil);
     uintptr_t caller=r->stack?(uintptr_t)r->stack[0]:0;
     r->scratch[2]=before|((uint64_t)(uint32_t)program<<33);
     r->scratch[3]=caller>=suspicion_trace.base?caller-suspicion_trace.base:0;
@@ -120,8 +136,26 @@ static void trace_overlay_state(GLuint program){
 }
 static void suspicion_trace_draw_post(DK2ML_Regs *r){
     if(!suspicion_trace.active||!r->scratch[2])return;
-    uint64_t before=r->scratch[2]&0x1ffffffffull,after=suspicion_trace_pixel();
-    if(!after||(uint32_t)before==(uint32_t)after)return;
+    int stencil_before=trace_unpack_stencil(r->scratch[1]),stencil_after=-1;
+    uint64_t before=r->scratch[2]&0x1ffffffffull,after=suspicion_trace_pixel(area_scope?&stencil_after:NULL);
+    if(!after)return;
+    /* Include unchanged colour draws, otherwise a correctly masked control
+       pixel supplies no stencil evidence. Only manual traced frames reach here. */
+    if(area_scope&&suspicion_trace.area_reports<512){
+        suspicion_trace.area_reports++;
+        GLint func=0,ref=0,mask=0,write=0;
+        glGetIntegerv(GL_STENCIL_FUNC,&func);glGetIntegerv(GL_STENCIL_REF,&ref);
+        glGetIntegerv(GL_STENCIL_VALUE_MASK,&mask);glGetIntegerv(GL_STENCIL_WRITEMASK,&write);
+        uintptr_t wrapper=trace_vertex_return>=suspicion_trace.base?trace_vertex_return-suspicion_trace.base:0;
+        GLuint program=(GLuint)(r->scratch[2]>>33);
+        api->Log("GIB STENCIL draw=%u caller-rva=0x%llx vertex-parent-rva=0x%llx program=%u rgba=%08x->%08x stencil=%d->%d test=%d func=0x%x ref=0x%x mask=0x%x write=0x%x live-enabled=%d map-space=%d",
+            suspicion_trace.draws,(unsigned long long)r->scratch[3],(unsigned long long)wrapper,program,
+            (unsigned)before,(unsigned)after,stencil_before,stencil_after,glIsEnabled(GL_STENCIL_TEST),
+            (unsigned)func,(unsigned)ref,(unsigned)mask,(unsigned)write,
+            program&&live.loaded?trace_uniform(program,"rakeLiveEnabled"):-1,
+            program&&live.loaded?trace_uniform(program,"rakeMapSpace"):-1);
+    }
+    if((uint32_t)before==(uint32_t)after)return;
     suspicion_trace.changes++;
     if(suspicion_trace.changes<=512){
         uintptr_t wrapper=trace_vertex_return>=suspicion_trace.base?trace_vertex_return-suspicion_trace.base:0;
@@ -137,6 +171,6 @@ static int suspicion_trace_game_pre(DK2ML_Regs *r,void *u){
 static void suspicion_trace_game_post(DK2ML_Regs *r,void *u){
     (void)r;(void)u;if(!suspicion_trace.active)return;
     suspicion_trace_phase("game-exit");
-    api->Log("GIB PIXEL end draws=%u changes=%u",suspicion_trace.draws,suspicion_trace.changes);
+    api->Log("GIB PIXEL end draws=%u changes=%u area-stencil-reports=%u",suspicion_trace.draws,suspicion_trace.changes,suspicion_trace.area_reports);
     suspicion_trace.active=false;
 }
