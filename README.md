@@ -17,3 +17,5 @@ On the guarded 1.14-B renderer, 0.9.36-dev uses a camera-independent map-space c
 0.9.37-dev keeps the 0.9.36-dev map mask, scene depth and native-height roof supplement. On 115, shader composition is hooked before the CRC at the two audited AppendShaderAndIncludes call sites. Wrapper and scoped direct GL draws are separate routes. The 115 readiness line is emitted only after the required deferred shader hooks are installed. Local regression and runtime verification are pending.
 
 0.9.38-dev restores the historical installer-facing regression PASS marker, retains the separate 115 executable rejection check, and adds an unsupported-version check. No rendering or shader behavior changes.
+
+0.9.39-dev derives the exact game PE from the mapped native symbol rather than the host process executable. The SDK's offline image has unresolved imports and never receives PLUGINS_LOADED; validate the exact OpenGL call/IAT slots and exercise deferred hook registration via the tester's stubs, retaining the actual resolved import checks and deferred event order in game. Offline readiness is not runtime validation.

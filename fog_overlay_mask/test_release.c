@@ -267,6 +267,25 @@ int main(void){
     version=115;
     puts("PASS 115 renderer guard: reject unreviewed executable before hooking");
     {
+        unsigned char image[4096]={0};
+        IMAGE_DOS_HEADER dos={0};dos.e_magic=IMAGE_DOS_SIGNATURE;dos.e_lfanew=0x100;
+        IMAGE_NT_HEADERS64 nt={0};nt.Signature=IMAGE_NT_SIGNATURE;nt.FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;
+        nt.FileHeader.SizeOfOptionalHeader=sizeof(IMAGE_OPTIONAL_HEADER64);nt.OptionalHeader.Magic=IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+        nt.FileHeader.TimeDateStamp=0x6b212e63;nt.OptionalHeader.SizeOfImage=0x155d000;
+        memcpy(image,&dos,sizeof dos);memcpy(image+dos.e_lfanew,&nt,sizeof nt);
+        assert(image_identity_115(image));
+        nt.FileHeader.TimeDateStamp++;memcpy(image+dos.e_lfanew,&nt,sizeof nt);
+        assert(!image_identity_115(image));
+        nt.FileHeader.TimeDateStamp--;nt.OptionalHeader.SizeOfImage--;memcpy(image+dos.e_lfanew,&nt,sizeof nt);
+        assert(!image_identity_115(image));
+        unsigned char elements[]={0xff,0x15,0x11,0x31,0x5e,0},arrays[]={0xff,0x15,0x0c,0x31,0x5e,0};
+        assert(direct115_slot_matches(elements,0x185661,0x768778));
+        assert(direct115_slot_matches(arrays,0x18566e,0x768780));
+        assert(!direct115_slot_matches(elements,0x185661,0x768780));
+        arrays[2]^=1;assert(!direct115_slot_matches(arrays,0x18566e,0x768780));
+        puts("PASS 115 mapped PE identity and exact unbound OpenGL import slot guards");
+    }
+    {
     /* Exact 115 caller classification; the Camera final quad and ordinary
        sound draw callers do not become trajectory/ring candidates. */
     modern_115=true;native115_base=0x140000000ull;

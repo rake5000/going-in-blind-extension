@@ -12,24 +12,48 @@ static const unsigned char *verified115(const char *name,uintptr_t rva,const uns
 #define GIB115_ENTRY(name,rva,...) verified115(name,rva,(const unsigned char[]){__VA_ARGS__},sizeof((const unsigned char[]){__VA_ARGS__}))
 #define GIB115_BYTES(rva,...) (!memcmp((const void*)(native115_base+(rva)),(const unsigned char[]){__VA_ARGS__},sizeof((const unsigned char[]){__VA_ARGS__})))
 #define GIB115_CALL(rva,target) direct_call((const unsigned char*)(native115_base+(rva)),target)
-static void *direct115_target(uintptr_t call_rva,const char *name){
-    const unsigned char *call=(const unsigned char*)(native115_base+call_rva);
-    int32_t rel;void *target=NULL;
-    if(call[0]!=0xff||call[1]!=0x15)return NULL;
+/* SymTest maps the game EXE with DONT_RESOLVE_DLL_REFERENCES, so
+   GetModuleHandleW(NULL) is the tester and game IAT entries are unbound.
+   Derive the mapped game image from a verified symbol in both hosts. */
+static bool image_identity_115(const unsigned char *base){
+    IMAGE_NT_HEADERS64 nt;
+    return base&&gib_image_header(base,&nt)&&nt.FileHeader.TimeDateStamp==0x6b212e63&&nt.OptionalHeader.SizeOfImage==0x155d000;
+}
+static bool direct115_slot_matches(const unsigned char *call,uintptr_t call_rva,uintptr_t expected_slot){
+    int32_t rel;
+    if(call[0]!=0xff||call[1]!=0x15)return false;
     memcpy(&rel,call+2,sizeof rel);
-    uintptr_t slot=(uintptr_t)(call+6)+rel;
+    return call_rva+6+rel==expected_slot;
+}
+static void *direct115_target(uintptr_t call_rva,uintptr_t expected_slot,const char *name){
+    const unsigned char *call=(const unsigned char*)(native115_base+call_rva);
+    if(!direct115_slot_matches(call,call_rva,expected_slot))return NULL;
     HMODULE gl=GetModuleHandleW(L"opengl32.dll");
-    if(slot<native115_base||slot-native115_base>0x155d000-sizeof target||!gl||
-       !batch_shader_read((const void*)slot,&target,sizeof target)||
-       target!=(void*)GetProcAddress(gl,name))return NULL;
-    return target;
+    void *exported=gl?(void*)GetProcAddress(gl,name):NULL;
+    if(!exported)return NULL;
+    /* Offline verify the exact native call and IAT slot; the DLL's own
+       OpenGL import supplies the named target for the SDK's hook stub.
+       In the game the slot must also resolve to that real export. */
+    if(!native115_offline){
+        void *target=NULL;
+        if(!batch_shader_read((const void*)(native115_base+expected_slot),&target,sizeof target)||target!=exported)return NULL;
+    }
+    return exported;
 }
 static bool configure_renderer_115(void){
-    const unsigned char *base=(const unsigned char*)GetModuleHandleW(NULL);IMAGE_NT_HEADERS64 nt;
-    if(!base||!gib_image_header(base,&nt)||nt.FileHeader.TimeDateStamp!=0x6b212e63||nt.OptionalHeader.SizeOfImage!=0x155d000){
-        api->Log("GIB 115 native guard: executable identity mismatch");return false;
+    const unsigned char *anchor=api->ResolveSymbol("GameRenderer::SetUnifiedTextures");
+    MEMORY_BASIC_INFORMATION mapping={0};
+    if(!anchor||!VirtualQuery(anchor,&mapping,sizeof mapping)||mapping.Type!=MEM_IMAGE){
+        api->Log("GIB 115 native guard: mapped game symbol unavailable");return false;
+    }
+    const unsigned char *base=(const unsigned char*)mapping.AllocationBase;
+    HMODULE game=GetModuleHandleW(L"DoorKickers2.exe");
+    if((game&&(uintptr_t)game!=(uintptr_t)base)||(uintptr_t)anchor!=(uintptr_t)base+0x14f900||!image_identity_115(base)){
+        api->Log("GIB 115 native guard: mapped executable identity mismatch");return false;
     }
     native115_base=(uintptr_t)base;
+    native115_offline=native115_base!=(uintptr_t)GetModuleHandleW(NULL);
+    api->Log("GIB 115 native guard: exact mapped PE identity (%s)",native115_offline?"offline image":"live game");
     grenade_texture_offset=api->GetFieldOffset("GameRenderer","m_grenadePathTexture");
     if(grenade_texture_offset!=0x924||api->GetFieldOffset("Texture","id")!=0||
        api->GetFieldOffset("sShaderProgram","vertexShader")!=0x2d8||
@@ -60,11 +84,11 @@ static bool configure_renderer_115(void){
        !GIB115_BYTES(0x16e1eb,0xff,0x15,0x87,0xa5,0x5f,0,0xeb,0x0b,0x44,0x8b,0xc3,0x33,0xd2,0xff,0x15,0x82,0xa5,0x5f,0)){
         api->Log("GIB 115 native guard: required renderer/shader call window mismatch");return false;
     }
-    direct_draw_targets[0]=direct115_target(0x185661,"glDrawElements");
-    direct_draw_targets[1]=direct115_target(0x18566e,"glDrawArrays");
+    direct_draw_targets[0]=direct115_target(0x185661,0x768778,"glDrawElements");
+    direct_draw_targets[1]=direct115_target(0x18566e,0x768780,"glDrawArrays");
     if(!direct_draw_targets[0]||!direct_draw_targets[1]||
-       direct115_target(0x16e1eb,"glDrawElements")!=direct_draw_targets[0]||
-       direct115_target(0x16e1f8,"glDrawArrays")!=direct_draw_targets[1]){
+       direct115_target(0x16e1eb,0x768778,"glDrawElements")!=direct_draw_targets[0]||
+       direct115_target(0x16e1f8,0x768780,"glDrawArrays")!=direct_draw_targets[1]){
         api->Log("GIB 115 native guard: OpenGL import target mismatch");return false;
     }
     /* SetUnifiedTextures loads the texture manager's vtable from the

@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.38-dev","Rake5000","",115);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.39-dev","Rake5000","",115);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -18,7 +18,7 @@ static void *render_device;
 static int grenade_texture_offset;
 static bool inlined_paths,separate_guarded_paths,suspicion_supported,batch_suspicion_supported;
 /* 115 has a standalone paths scope but inlined low-level submissions. */
-static bool modern_115;
+static bool modern_115,native115_offline;
 static uintptr_t native115_base;
 static void *shader_build_target,*direct_draw_targets[2];
 static _Thread_local unsigned modern_wrapper_depth;
@@ -211,7 +211,7 @@ static bool hook(const char *name,DK2ML_PreFn pre,DK2ML_PostFn post){
 static void *shader_source_target;
 static bool shader_source_registered;
 static void log_ready(uint32_t version){
-    api->Log("Ready 0.9.38-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));
+    api->Log("Ready 0.9.39-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));
 }
 static void shader_plugins_loaded(const DK2ML_Event *event,void *user){
     (void)event;(void)user;
@@ -304,7 +304,7 @@ static bool batch_suspicion_contract(const unsigned char *unified,const unsigned
 }
 #include "renderer_115.h"
 static bool configure_renderer(uint32_t version){
-    modern_115=false;native115_base=0;shader_build_target=NULL;direct_draw_targets[0]=direct_draw_targets[1]=NULL;
+    modern_115=false;native115_offline=false;native115_base=0;shader_build_target=NULL;direct_draw_targets[0]=direct_draw_targets[1]=NULL;
     grenade_ring_return=0;grenade_ring_caller=false;
     trajectory_return=0;trajectory_caller=false;separate_guarded_paths=false;suspicion_supported=false;
     batch_suspicion_return=0;batch_suspicion_supported=false;batch_suspicion_caller=batch_blend_scope=false;
@@ -463,5 +463,13 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
     if(api->Subscribe(DK2ML_EVENT_PLUGINS_LOADED,shader_plugins_loaded,NULL)!=DK2ML_OK)return 1;
     api->Log("GIB batch suspicion masking %s",batch_suspicion_supported?"enabled":"unsupported");
     api->Log("GIB grenade ring masking %s",grenade_ring_return?"enabled":"unsupported");
-    if(!modern_115)log_ready(version);return 0;
+    /* SDK SymTest v2.0.2 only calls init and never dispatches events.
+       Exercise the same deferred hook registration through its stubs in
+       the separately mapped image, not in the live game. */
+    if(modern_115&&native115_offline){
+        api->Log("GIB 115 offline initialization: checking deferred shader hook registration through SDK tester; no game code executed");
+        shader_plugins_loaded(NULL,NULL);
+        if(!shader_source_registered)return 1;
+    }else if(!modern_115)log_ready(version);
+    return 0;
 }
