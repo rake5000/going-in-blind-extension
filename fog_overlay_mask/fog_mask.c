@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.26-dev","Rake5000","",114);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.27-dev","Rake5000","",114);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -268,7 +268,7 @@ static bool configure_renderer(uint32_t version){
                (uintptr_t)draw-(uintptr_t)unified!=0x6c690||
                (uintptr_t)ui-(uintptr_t)unified!=0xec90||
                !entry_prefix_matches("GameRenderer::RenderPaths",paths,0x16fa50,paths_prefix,sizeof paths_prefix)||
-               memcmp(actual,actual_prefix,sizeof actual_prefix)||
+               !entry_prefix_matches("Render::ActualDrawCall",actual,0x1a9950,actual_prefix,sizeof actual_prefix)||
                !direct_call(ui+0x1ee,paths)||
                !direct_call(draw+0x7b,actual))return false;
             const unsigned char *call=paths+0xe4e;
@@ -366,7 +366,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
         const unsigned char table_code[]={0x48,0x8b,0x05,0x24,0x3a,0xef,0x00,0x85,0xd2,0x78,0x15,0x3b,0x90,0x48,0x00,0x02,0x00,0x7d,0x0d,0x48,0x8b,0x80,0x40,0x00,0x02,0x00,0x48,0x8d,0x14,0xd0,0xeb,0x07,0x48,0x8b,0x90,0x40,0x00,0x02,0x00,0x48,0x8b,0x1a,0x8b,0x0b};
         batch_shader_manager_global=NULL;memset(batch_shader_records,0,sizeof batch_shader_records);
         if(unified&&vol&&request&&(uintptr_t)vol-(uintptr_t)unified==0x9f90&&
-           (uintptr_t)request-(uintptr_t)unified==0x74e30&&!memcmp(request,rp,sizeof rp)&&
+           (uintptr_t)request-(uintptr_t)unified==0x74e30&&entry_prefix_matches("CShaderManager::RequestShader",request,0x1b21b0,rp,sizeof rp)&&
            !memcmp(vol+0x4d,table_code,sizeof table_code)){
             int32_t rel;memcpy(&rel,vol+0x50,sizeof rel);batch_shader_manager_global=vol+0x54+rel;
             if(hook("CShaderManager::RequestShader",batch_shader_request_pre,batch_shader_request_post)){
@@ -387,5 +387,5 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
     if(api->Subscribe(DK2ML_EVENT_PLUGINS_LOADED,shader_plugins_loaded,NULL)!=DK2ML_OK)return 1;
     api->Log("GIB batch suspicion masking %s",batch_suspicion_supported?"enabled":"unsupported");
     api->Log("GIB grenade ring masking %s",grenade_ring_return?"enabled":"unsupported");
-    api->Log("Ready 0.9.26-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));return 0;
+    api->Log("Ready 0.9.27-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));return 0;
 }

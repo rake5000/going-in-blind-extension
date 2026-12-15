@@ -17,7 +17,7 @@ static const unsigned char *existing_hook;
 static unsigned probe_count;
 static bool original_ok;
 static DK2ML_Status probe_existing(void *p){probe_count++;return p==existing_hook?DK2ML_OK:DK2ML_ERROR;}
-static bool mock_original(const unsigned char *entry,uintptr_t rva,const unsigned char *prefix,size_t n){(void)entry;(void)prefix;return original_ok&&n==11&&(rva==0x16fa50||rva==0x13c680);}
+static bool mock_original(const unsigned char *entry,uintptr_t rva,const unsigned char *prefix,size_t n){(void)entry;(void)prefix;return original_ok&&((n==11&&(rva==0x16fa50||rva==0x13c680))||(n==15&&rva==0x1a9950)||(n==16&&rva==0x1b21b0));}
 static const wchar_t *config_dir(void){return L"offline-release-config\\";}
 static uint32_t game_version(void){return version;}
 static void silent_log(const char *fmt,...){(void)fmt;}
@@ -124,6 +124,31 @@ int main(void){
     assert(configure_renderer(114)&&probe_count==2);
     paths[0xe0f]^=1;assert(!configure_renderer(114));paths[0xe0f]^=1;
     memcpy(paths,pp,sizeof pp);existing_hook=NULL;
+    // TOC's manual diagnostic already hooks ActualDrawCall before GIBe.
+    // Accept only the audited entry and a known safe-hook record, keeping
+    // the actual draw wrapper and all native call-site checks intact.
+    memcpy(actual,jump,sizeof jump);
+    assert(!configure_renderer(114));
+    existing_hook=actual;original_ok=false;
+    assert(!configure_renderer(114));
+    original_ok=true;actual[5]^=1;assert(!configure_renderer(114));actual[5]^=1;
+    assert(configure_renderer(114));
+    draw[0x7c]^=1;assert(!configure_renderer(114));draw[0x7c]^=1;
+    memcpy(actual,ap,sizeof ap);existing_hook=NULL;
+    // Shader attribution must likewise coexist with TOC's RequestShader hook.
+    unsigned char request_entry[]={0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x57};
+    unsigned char request_live[sizeof request_entry];memcpy(request_live,request_entry,sizeof request_entry);
+    assert(entry_prefix_matches("CShaderManager::RequestShader",request_live,0x1b21b0,request_entry,sizeof request_entry));
+    memcpy(request_live,jump,sizeof jump);
+    assert(!entry_prefix_matches("CShaderManager::RequestShader",request_live,0x1b21b0,request_entry,sizeof request_entry));
+    existing_hook=request_live;original_ok=false;
+    assert(!entry_prefix_matches("CShaderManager::RequestShader",request_live,0x1b21b0,request_entry,sizeof request_entry));
+    original_ok=true;request_live[5]^=1;
+    assert(!entry_prefix_matches("CShaderManager::RequestShader",request_live,0x1b21b0,request_entry,sizeof request_entry));
+    request_live[5]^=1;
+    assert(entry_prefix_matches("CShaderManager::RequestShader",request_live,0x1b21b0,request_entry,sizeof request_entry));
+    existing_hook=NULL;
+    puts("PASS existing ActualDrawCall and RequestShader safe hooks, strict suffix, original image and caller guards");
     unsigned char *sus=renderer_code-0x1c90,*client=renderer_code+0x6c8f0;
     const unsigned char sp[]={0x48,0x8b,0xc4,0x57,0x48,0x81,0xec,0xc0,0x01,0x00,0x00};
     memcpy(sus,sp,sizeof sp);
