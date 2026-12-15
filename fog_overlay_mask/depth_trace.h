@@ -17,6 +17,8 @@ static TraceDepthTexture trace_depth_info(GLuint id){
     /* Only names obtained from a native sampler2D binding reach here. */
     GLint prior=0;glGetIntegerv(GL_TEXTURE_BINDING_2D,&prior);
     glBindTexture(GL_TEXTURE_2D,id);
+    GLint bound=0;glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);
+    if((GLuint)bound!=id)return t;
     t.id=id;
     glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&t.width);
     glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_HEIGHT,&t.height);
@@ -96,7 +98,7 @@ static void trace_depth_report(const char *stage,double u,double v){
 }
 /* Resolve the exact native fragment using the already guarded shader table.
    The uniform signatures are only a cheap filter on manual blend draws. */
-static bool trace_depth_fragment(GLuint program,const char *path){
+static bool native_depth_fragment(GLuint program,const char *path){
     uintptr_t manager=0,table=0;uint32_t count=0;
     if(!batch_shader_manager_global||!batch_shader_read(batch_shader_manager_global,&manager,sizeof manager)||!manager||
        !batch_shader_read((const void*)(manager+0x20040),&table,sizeof table)||!table||
@@ -123,7 +125,7 @@ static void trace_depth_draw(double u,double v,uintptr_t base,uintptr_t parent){
     GLint current=0;glGetIntegerv(0x8b8d,&current);if(!current)return;
     GLuint p=(GLuint)current;
     GLint conversion=lGetUniformLocation(p,"zLinearConversion");
-    if(!depth_trace.linear_seen&&conversion>=0&&trace_depth_fragment(p,"data/shaders/linearize_depth.frag")){
+    if(!depth_trace.linear_seen&&conversion>=0&&native_depth_fragment(p,"data/shaders/linearize_depth.frag")){
         depth_trace.linear_seen=true;lGetUniformfv(p,conversion,depth_trace.conversion);
         GLint near_loc=lGetUniformLocation(p,"nearPlane"),far_loc=lGetUniformLocation(p,"farPlane");
         if(near_loc>=0)lGetUniformfv(p,near_loc,&depth_trace.near_plane);
@@ -142,7 +144,7 @@ static void trace_depth_draw(double u,double v,uintptr_t base,uintptr_t parent){
             (double)depth_trace.near_plane,(double)depth_trace.far_plane);
     }
     if(!depth_trace.fog_seen&&lGetUniformLocation(p,"inFrustumCorners[0]")>=0&&
-       trace_depth_fragment(p,"data/shaders/height_fog.frag")){
+       native_depth_fragment(p,"data/shaders/height_fog.frag")){
         depth_trace.fog_seen=true;GLint unit,sampler;
         depth_trace.depth=trace_depth_sampler(p,"inTex1",&unit,&sampler);
         api->Log("GIB DEPTH height-fog program=%u inTex1-unit=%d sampler=%d texture=%u",p,unit,sampler,depth_trace.depth.id);

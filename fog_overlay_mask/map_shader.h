@@ -58,9 +58,26 @@ static int patch_map_fragment(char *text,size_t length,size_t capacity){
         "    return texture(maskTex, uv).r;\n"
         "}\n";
     const char *area_helper=floor_area?
-        "\n// RAKE_MAP_AREA_PLANE_V1\n"
+        "\n// RAKE_MAP_AREA_PLANE_V1\n// RAKE_MAP_AREA_DEPTH_V1\n"
+        "uniform int rakeAreaDepthEnabled;\n"
+        "uniform sampler2D rakeAreaDepth;\n"
+        "uniform vec2 rakeAreaDepthClip;\n"
         "float rakeMapHideArea(sampler2D maskTex, vec2 uv) {\n"
         "    if (rakeMapSpace == 0) return texelFetch(maskTex, ivec2(gl_FragCoord.xy), 0).r;\n"
+        /* Invert the native eye-to-far linearization directly to clip Z:
+           linear = 1/(conversion.x * clipZ + conversion.y).
+           Use the actual scene texel, not the grenade proxy or Y=0 ray. */
+        "    if (rakeAreaDepthEnabled != 0) {\n"
+        "        float d = texelFetch(rakeAreaDepth, ivec2(gl_FragCoord.xy), 0).r;\n"
+        "        if (d > 0.0 && d <= 1.0 && abs(rakeAreaDepthClip.x) > 1e-8) {\n"
+        "            float z = clamp((1.0/d - rakeAreaDepthClip.y) / rakeAreaDepthClip.x, -1.0, 1.0);\n"
+        "            vec4 ws = vec4(gl_FragCoord.xy * rakeMapInvViewport * 2.0 - 1.0, z, 1.0) * rakeWorldFromClip;\n"
+        "            if (abs(ws.w) > 1e-8) {\n"
+        "                vec2 surface = ws.xz / ws.w * inMapSize.zw + 0.5;\n"
+        "                if (!any(isnan(surface)) && !any(isinf(surface))) uv = surface;\n"
+        "            }\n"
+        "        }\n"
+        "    }\n"
         /* Native plane intersection may be undefined for a parallel ray.
            Keep the generic depth path active for that case. */
         "    if (any(isnan(uv)) || any(isinf(uv))) return rakeMapHide(maskTex);\n"

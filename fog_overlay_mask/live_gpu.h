@@ -38,7 +38,7 @@ static struct {
 } live;
 /* Locations are cached only for the current frame. Shader-source changes
    invalidate them too; no persistent assumptions about reused GL names. */
-enum {U_COVERAGE,U_ENABLED,U_TRAJECTORY,U_MASK,U_WALL_READY,U_WALL_MASK,U_ROOF,U_BATCH_SUSPICION,U_GRENADE_RING,U_MAP_CAPTURE,U_MAP_SPACE,U_MAP_INVERSE,U_MAP_VIEWPORT,U_VIEW,U_PROJECTION,U_COUNT};
+enum {U_COVERAGE,U_ENABLED,U_TRAJECTORY,U_MASK,U_WALL_READY,U_WALL_MASK,U_ROOF,U_BATCH_SUSPICION,U_GRENADE_RING,U_MAP_CAPTURE,U_MAP_SPACE,U_MAP_INVERSE,U_MAP_VIEWPORT,U_VIEW,U_PROJECTION,U_AREA_DEPTH_ENABLED,U_AREA_DEPTH,U_AREA_DEPTH_CLIP,U_DEPTH_CONVERSION,U_COUNT};
 static struct {GLuint program;GLint location[U_COUNT];unsigned known;} location_cache[128];
 static unsigned location_queries,location_hits;
 /* World draws share the native camera within a render pass. Never reuse
@@ -47,7 +47,7 @@ static struct {GLuint program;GLint target;} map_transforms[128];
 static void live_map_transforms_reset(void){memset(map_transforms,0,sizeof map_transforms);}
 static void live_locations_reset(void){memset(location_cache,0,sizeof location_cache);live_map_transforms_reset();}
 static GLint live_location(GLuint program,unsigned which){
-    static const char *names[]={"rakeCoverageProbe","rakeLiveEnabled","rakeLiveTrajectory","rakeLiveMask","rakeWallReady","rakeWallMask","rakeRoofOnly","rakeBatchSuspicion","rakeGrenadeRing","rakeMapCapture","rakeMapSpace","rakeWorldFromClip","rakeMapInvViewport","inViewMatrix","inProjMatrix"};
+    static const char *names[]={"rakeCoverageProbe","rakeLiveEnabled","rakeLiveTrajectory","rakeLiveMask","rakeWallReady","rakeWallMask","rakeRoofOnly","rakeBatchSuspicion","rakeGrenadeRing","rakeMapCapture","rakeMapSpace","rakeWorldFromClip","rakeMapInvViewport","inViewMatrix","inProjMatrix","rakeAreaDepthEnabled","rakeAreaDepth","rakeAreaDepthClip","zLinearConversion"};
     unsigned start=(program*2654435761u)%128;
     for(unsigned i=0;i<128;i++){unsigned at=(start+i)%128;if(location_cache[at].program&&location_cache[at].program!=program)continue;
         location_cache[at].program=program;if(!(location_cache[at].known&(1u<<which))){location_cache[at].location[which]=lGetUniformLocation(program,names[which]);location_cache[at].known|=1u<<which;location_queries++;}else location_hits++;
@@ -58,7 +58,7 @@ typedef struct {bool changed;GLint uniform,src,dst,srca,dsta,eq,eqa;GLboolean bl
 static GLuint live_wall_texture;
 static GLuint live_primary_mask;
 static bool live_wall_ready;
-typedef struct {bool changed,wall,map,map_block_changed;GLint active,binding,sampler,uniform,wall_binding,wall_sampler,wall_uniform,map_uniform,map_old_binding;GLuint map_program,map_block;} LiveConsumer;
+typedef struct {bool changed,wall,map,map_block_changed,area_depth;GLint active,binding,sampler,uniform,wall_binding,wall_sampler,wall_uniform,map_uniform,map_old_binding,depth_flag,depth_binding,depth_sampler;GLuint map_program,map_block;} LiveConsumer;
 static bool live_load(void){
     HGLRC ctx=wglGetCurrentContext();if(!ctx)return false;if(live.loaded&&live.context==ctx)return true;
     memset(&live,0,sizeof live);live.context=ctx;

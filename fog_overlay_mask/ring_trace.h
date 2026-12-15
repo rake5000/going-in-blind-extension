@@ -137,9 +137,9 @@ static void trace_overlay_state(GLuint program){
     }
     lActiveTexture((GLenum)active);
     glGetIntegerv(0x80c9,&src);glGetIntegerv(0x80c8,&dst);
-    api->Log("GIB PIXEL overlay program=%u enabled=%d map-ready=%d live-enabled=%d map-space=%d grenade-ring=%d trajectory=%d batch=%d native-inTex0=%d texture0=%d format=0x%x size=%dx%d depth-test=%d stencil-test=%d blend=%d src=0x%x dst=0x%x",
+    api->Log("GIB PIXEL overlay program=%u enabled=%d map-ready=%d live-enabled=%d map-space=%d surface-depth=%d grenade-ring=%d trajectory=%d batch=%d native-inTex0=%d texture0=%d format=0x%x size=%dx%d depth-test=%d stencil-test=%d blend=%d src=0x%x dst=0x%x",
         program,enable_setting.value,live.map_ready,trace_uniform(program,"rakeLiveEnabled"),trace_uniform(program,"rakeMapSpace"),
-        trace_uniform(program,"rakeGrenadeRing"),trace_uniform(program,"rakeLiveTrajectory"),trace_uniform(program,"rakeBatchSuspicion"),
+        trace_uniform(program,"rakeAreaDepthEnabled"),trace_uniform(program,"rakeGrenadeRing"),trace_uniform(program,"rakeLiveTrajectory"),trace_uniform(program,"rakeBatchSuspicion"),
         trace_uniform(program,"inTex0"),tex,(unsigned)format,width,height,glIsEnabled(GL_DEPTH_TEST),glIsEnabled(GL_STENCIL_TEST),glIsEnabled(GL_BLEND),(unsigned)src,(unsigned)dst);
 }
 static void suspicion_trace_draw_post(DK2ML_Regs *r){

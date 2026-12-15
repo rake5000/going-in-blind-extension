@@ -249,6 +249,58 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
             assert(revealed?(left[0]>245&&right[0]>245):(left[0]<5&&right[0]<5));
         }
         assert(live.map_rejected==0);
+        if(variant==1){
+            /* Tilt .5, clipZ=.25*y. The same screen pixel can hit a
+               hidden or revealed surface depending on actual scene depth.
+               The native Y=0 proxy deliberately says the opposite. */
+            assert(area_depth_conversion((const GLfloat[4]){-5.32825184f,6.32825184f,-10.6565037f,11.6565037f}));
+            assert(!area_depth_conversion((const GLfloat[4]){0,1,0,1}));
+            GLuint depth=0,producer=0;GLint original_tex=0,old_unpack=0,active=0,prior_tex21=0,prior_sampler21=0;
+            glGetIntegerv(0x84e0,&active);lActiveTexture(0x84c0+21);
+            glGetIntegerv(GL_TEXTURE_BINDING_2D,&prior_tex21);lGetIntegeri_v(0x8919,21,&prior_sampler21);
+            lActiveTexture((GLenum)active);glGetIntegerv(GL_TEXTURE_BINDING_2D,&original_tex);
+            glGetIntegerv(0x88ef,&old_unpack);lBindBuffer(0x88ec,0);
+            glGenTextures(1,&depth);glBindTexture(GL_TEXTURE_2D,depth);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+            GLfloat *pixels=malloc((size_t)width*height*sizeof *pixels);assert(pixels);
+            lGenFramebuffers(1,&producer);lBindFramebuffer(L_DRAW,producer);
+            glTexImage2D(GL_TEXTURE_2D,0,0x822a,width,height,0,GL_RED,GL_FLOAT,NULL);
+            lFramebufferTexture2D(L_DRAW,L_COLOR,GL_TEXTURE_2D,depth,0);glDrawBuffer(L_COLOR);
+            assert(lCheckFramebufferStatus(L_DRAW)==0x8cd5);
+            /* Feedback rejection is a resource guard, not an AA guard. */
+            area_depth_reset();area_depth.producer=producer;
+            assert(!area_depth_target_safe((GLint)producer,depth));
+            lBindFramebuffer(L_DRAW,0);
+            area_depth.context=live.context;area_depth.texture=depth;
+            memcpy(area_depth.view,live.view,sizeof area_depth.view);
+            area_depth.clip[0]=-1.f;area_depth.clip[1]=2.f;area_depth.ready=true;
+            for(int hidden_surface=0;hidden_surface<2;hidden_surface++){
+                float clip_z=hidden_surface?.25f:-.25f;
+                for(size_t j=0;j<(size_t)width*height;j++)pixels[j]=1.f/(2.f-clip_z);
+                glBindTexture(GL_TEXTURE_2D,depth);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RED,GL_FLOAT,pixels);
+                glBindTexture(GL_TEXTURE_2D,(GLuint)original_tex);
+                lUniform2f(floor_loc,hidden_surface?.5f:-.5f,0.f);
+                glClear(GL_COLOR_BUFFER_BIT);area_scope=1;draw(false,1);area_scope=0;
+                glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);
+                assert(hidden_surface?right[0]<5:right[0]>245);
+                GLint flag=-1,tex21=-1,sampler21=-1,after_active=-1;
+                lGetUniformiv(projected_area,lGetUniformLocation(projected_area,"rakeAreaDepthEnabled"),&flag);
+                glGetIntegerv(0x84e0,&after_active);lActiveTexture(0x84c0+21);
+                glGetIntegerv(GL_TEXTURE_BINDING_2D,&tex21);lGetIntegeri_v(0x8919,21,&sampler21);
+                lActiveTexture((GLenum)after_active);
+                assert(flag==0&&tex21==prior_tex21&&sampler21==prior_sampler21&&after_active==active);
+            }
+            area_depth_reset(); /* Missing producer must restore the plane fallback. */
+            lUniform2f(floor_loc,.5f,0.f);glClear(GL_COLOR_BUFFER_BIT);
+            area_scope=1;draw(false,1);area_scope=0;
+            glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);assert(right[0]>245);
+            free(pixels);lBindBuffer(0x88ec,(GLuint)old_unpack);
+            void (APIENTRY *del)(GLsizei,const GLuint*)=(void*)wglGetProcAddress("glDeleteFramebuffers");
+            assert(del);del(1,&producer);glDeleteTextures(1,&depth);
+            assert(glGetError()==GL_NO_ERROR);
+            puts("PASS actual grenade surface depth: concealed/revealed inverse projection, producer feedback guard, absent-depth fallback and restored texture/sampler state");
+        }
         qUseProgram(consumer);
         /* Disabled or unscoped draws and unknown projections remain vanilla. */
         glClear(GL_COLOR_BUFFER_BIT);area_scope=1;enable_setting.value=false;draw(false,1);enable_setting.value=true;area_scope=0;

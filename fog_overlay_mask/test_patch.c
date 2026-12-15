@@ -31,7 +31,8 @@ int main(void){
    if(kinds[i]==2){
     assert(strstr(mapped,"RAKE_MAP_AREA_PLANE_V1")&&strstr(mapped,"rakeMapHideArea(rakeLiveMask, planeMapCoords)"));
     assert(!strstr(mapped,"float rakeHide = rakeMapHide(rakeLiveMask)"));
-   }else assert(!strstr(mapped,"RAKE_MAP_AREA_PLANE_V1")&&strstr(mapped,"rakeMapHide(rakeLiveMask)"));
+    assert(strstr(mapped,"RAKE_MAP_AREA_DEPTH_V1")&&strstr(mapped,"texelFetch(rakeAreaDepth")&&strstr(mapped,"(1.0/d - rakeAreaDepthClip.y) / rakeAreaDepthClip.x"));
+   }else assert(!strstr(mapped,"RAKE_MAP_AREA_PLANE_V1")&&!strstr(mapped,"rakeAreaDepthEnabled")&&strstr(mapped,"rakeMapHide(rakeLiveMask)"));
    assert(patch_map_fragment(mapped,(size_t)mn,sizeof mapped)==mn);
   }
   const char *marker=kinds[i]==3?"RAKE_GIB_COVERAGE_V1":(kinds[i]==2?"RAKE_LIVE_AREA_V1":(kinds[i]==4?"RAKE_LIVE_THROW_V1":"RAKE_LIVE_FOV_V1"));assert(strstr(text,marker));snprintf(path,sizeof path,"fixtures/patched-%s",names[i]);f=fopen(path,"wb");assert(f);assert(fwrite(text,1,(size_t)size,f)==(size_t)size);fclose(f);printf("PASS live shader patch: %s, capacity guard and idempotency\n",names[i]);
