@@ -249,6 +249,38 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
             assert(revealed?(left[0]>245&&right[0]>245):(left[0]<5&&right[0]<5));
         }
         assert(live.map_rejected==0);
+        /* Same visible projected floor, but actual native surface differs.
+           Keep the native clip bit and reject only the candidate fog bit. */
+        lUniform2f(floor_loc,.5f,0.f);
+        grenade_area_return=0x12345;trace_vertex_return=grenade_area_return;
+        glEnable(GL_STENCIL_TEST);glStencilMask(0xff);glStencilOp(GL_KEEP,GL_KEEP,GL_KEEP);
+        glStencilFunc(GL_EQUAL,1,1);
+        for(int mode=0;mode<5;mode++){
+            const int stencils[]={0x71,0xd1,0x91,0x90,0x71};
+            glClearStencil(stencils[mode]);glClear(GL_COLOR_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
+            if(mode==4)trace_vertex_return=grenade_area_return+1;
+            area_scope=1;draw(false,1);area_scope=0;
+            glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);
+            assert((mode==2||mode==4)?right[0]>245:right[0]<5);
+            GLint func=0,ref=0,mask=0,backmask=0;
+            glGetIntegerv(GL_STENCIL_FUNC,&func);glGetIntegerv(GL_STENCIL_REF,&ref);
+            glGetIntegerv(GL_STENCIL_VALUE_MASK,&mask);glGetIntegerv(0x8ca4,&backmask);
+            assert(func==GL_EQUAL&&ref==1&&mask==1&&backmask==1);
+        }
+        /* Disabled module, mismatched native comparison and other scopes
+           must not change stencil behavior. */
+        trace_vertex_return=grenade_area_return;
+        glClearStencil(0x71);glClear(GL_COLOR_BUFFER_BIT|GL_STENCIL_BUFFER_BIT);
+        enable_setting.value=false;area_scope=1;draw(false,1);area_scope=0;enable_setting.value=true;
+        glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);assert(right[0]>245);
+        glStencilFunc(GL_EQUAL,1,3);glClear(GL_COLOR_BUFFER_BIT);
+        area_scope=1;draw(false,1);area_scope=0;
+        glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);assert(right[0]>245);
+        glStencilFunc(GL_EQUAL,1,1);glClear(GL_COLOR_BUFFER_BIT);
+        fov_scope=1;draw(false,1);fov_scope=0;
+        glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);assert(right[0]>245);
+        grenade_area_return=trace_vertex_return=0;
+        glDisable(GL_STENCIL_TEST);glStencilFunc(GL_ALWAYS,0,0xff);glClearStencil(0);
         qUseProgram(consumer);
         /* Disabled or unscoped draws and unknown projections remain vanilla. */
         glClear(GL_COLOR_BUFFER_BIT);area_scope=1;enable_setting.value=false;draw(false,1);enable_setting.value=true;area_scope=0;
