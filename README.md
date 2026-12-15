@@ -23,3 +23,5 @@ On the guarded 1.14-B renderer, 0.9.36-dev uses a camera-independent map-space c
 0.9.40-dev corrects the fragment composition call-window byte at RVA 0x1c9252 (0xBD, not 0x9D) and adds precise native guard diagnostics. All six byte windows and sixteen direct call targets were compared with the pinned 115 research. No rendering changes.
 
 0.9.41-dev extends the manual Ctrl+Alt+F9 trace with the bound native-height roof concealment/depth texel and CPU-estimated surface match decision. No rendering changes from 0.9.40-dev.
+
+0.9.42-dev fixes the Windows header `near`/`far` macro collision in the new roof-trace regression fixture. Diagnostic and rendering behavior are unchanged.

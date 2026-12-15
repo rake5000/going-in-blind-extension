@@ -59,8 +59,8 @@ int main(void){
         assert(fabs(trace_surface_mix(0.,1.,.5,.25,.5,.5)-.4375)<1e-9);
         assert(trace_surface_clamp(-1,8)==0&&trace_surface_clamp(8,8)==7);
         puts("PASS manual surface reconstruction, bilinear lookup and edge clamp");
-        const double scene[3]={0.,2.,0.},near[3]={.06,2.,.06},far[3]={0.,1.8,0.};
-        double nd=trace_roof_distance(scene,near),fd=trace_roof_distance(scene,far);
+        const double scene[3]={0.,2.,0.},near_roof[3]={.06,2.,.06},far_roof[3]={0.,1.8,0.};
+        double nd=trace_roof_distance(scene,near_roof),fd=trace_roof_distance(scene,far_roof);
         assert(nd<.1&&fd>.1);
         assert(!strcmp(trace_roof_decision(1,0.,1.,nd),"accepted"));
         assert(!strcmp(trace_roof_decision(1,0.,1.,fd),"depth-mismatch"));

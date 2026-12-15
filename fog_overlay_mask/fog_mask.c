@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.41-dev","Rake5000","",115);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.42-dev","Rake5000","",115);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -211,7 +211,7 @@ static bool hook(const char *name,DK2ML_PreFn pre,DK2ML_PostFn post){
 static void *shader_source_target;
 static bool shader_source_registered;
 static void log_ready(uint32_t version){
-    api->Log("Ready 0.9.41-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));
+    api->Log("Ready 0.9.42-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));
 }
 static void shader_plugins_loaded(const DK2ML_Event *event,void *user){
     (void)event;(void)user;
