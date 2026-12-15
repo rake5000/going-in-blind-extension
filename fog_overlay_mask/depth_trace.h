@@ -46,11 +46,12 @@ static int trace_depth_coord(double f,int size){
     if(size<=0||!isfinite(f)||f<0.0||f>1.0)return -1;
     int x=(int)(f*size);return x<size?x:size-1;
 }
-/* Read one color texel through a temporary READ framebuffer. Never write the
-   native image or bind it to a new draw target. No full-size image readback. */
-static bool trace_depth_sample(TraceDepthTexture t,int x,int y,GLfloat *value,GLenum *status){
-    *value=-1.f;*status=0;
-    if(!t.id||x<0||y<0||x>=t.width||y>=t.height||t.compare!=GL_NONE||
+/* Read a bounded color rectangle through a temporary READ framebuffer.
+   Never write the native image or bind it to a new draw target. */
+static bool trace_depth_rect(TraceDepthTexture t,int x,int y,int w,int h,GLfloat *value,GLenum *status){
+    *status=0;
+    if(!t.id||x<0||y<0||w<=0||h<=0||w>17||h>17||x>=t.width||y>=t.height||
+       w>t.width-x||h>t.height-y||t.compare!=GL_NONE||
        (t.red_type!=GL_FLOAT&&t.red_type!=0x8c17&&t.red_type!=0x8f9c)||
        !capture_load())return false;
     void (APIENTRY *del)(GLsizei,const GLuint*)=(void*)wglGetProcAddress("glDeleteFramebuffers");
@@ -62,10 +63,14 @@ static bool trace_depth_sample(TraceDepthTexture t,int x,int y,GLfloat *value,GL
     lBindFramebuffer(L_READ,fb);
     lFramebufferTexture2D(L_READ,L_COLOR,GL_TEXTURE_2D,t.id,0);
     glReadBuffer(L_COLOR);*status=lCheckFramebufferStatus(L_READ);
-    if(*status==0x8cd5)glReadPixels(x,y,1,1,GL_RED,GL_FLOAT,value);
+    if(*status==0x8cd5)glReadPixels(x,y,w,h,GL_RED,GL_FLOAT,value);
     lBindFramebuffer(L_READ,(GLuint)draw); /* read_end restores this selector */
     glPixelStorei(GL_PACK_SWAP_BYTES,swap);read_end(&state);del(1,&fb);
-    return *status==0x8cd5&&isfinite(*value)&&*value>=0.f&&*value<=1.f;
+    return *status==0x8cd5;
+}
+static bool trace_depth_sample(TraceDepthTexture t,int x,int y,GLfloat *value,GLenum *status){
+    *value=-1.f;
+    return trace_depth_rect(t,x,y,1,1,value,status)&&isfinite(*value)&&*value>=0.f&&*value<=1.f;
 }
 static GLfloat trace_depth_hardware(double u,double v){
     GLint fb=0,view[4]={0},samples=0,bits=0;

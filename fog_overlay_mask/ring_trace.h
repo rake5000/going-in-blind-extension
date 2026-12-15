@@ -49,7 +49,7 @@ static void trace_shader_program(GLuint program){
 
 /* Manual one-pixel draw attribution. No readbacks on ordinary frames.
    Sample the same default-framebuffer pixel before/after each native draw. */
-static struct {bool down,active;double u,v;unsigned draws,changes,area_reports;const char *phase;uintptr_t base;} suspicion_trace;
+static struct {bool down,active;double u,v;unsigned draws,changes,area_reports,surface_reports;const char *phase;uintptr_t base;} suspicion_trace;
 #include "depth_trace.h"
 /* Keep the existing 32-bit texture name and encode the optional stencil
    reading in the unused upper scratch bits. Zero means unavailable. */
@@ -95,7 +95,7 @@ static void suspicion_trace_start(void){
         HWND w=WindowFromDC(wglGetCurrentDC());RECT rect;POINT point;
         if(w&&GetClientRect(w,&rect)&&GetCursorPos(&point)&&ScreenToClient(w,&point)&&rect.right>0&&rect.bottom>0&&point.x>=0&&point.x<rect.right&&point.y>=0&&point.y<rect.bottom){
             suspicion_trace.u=(point.x+.5)/rect.right;suspicion_trace.v=(point.y+.5)/rect.bottom;
-            suspicion_trace.active=true;suspicion_trace.draws=suspicion_trace.changes=suspicion_trace.area_reports=0;trace_unknown_count=0;
+            suspicion_trace.active=true;suspicion_trace.draws=suspicion_trace.changes=suspicion_trace.area_reports=suspicion_trace.surface_reports=0;trace_unknown_count=0;
             memset(&depth_trace,0,sizeof depth_trace);
             suspicion_trace.base=(uintptr_t)GetModuleHandleW(NULL);
             api->Log("GIB PIXEL start cursor=%ld,%ld client=%ld,%ld",point.x,point.y,rect.right,rect.bottom);
@@ -179,7 +179,7 @@ static int suspicion_trace_game_pre(DK2ML_Regs *r,void *u){
 static void suspicion_trace_game_post(DK2ML_Regs *r,void *u){
     (void)r;(void)u;if(!suspicion_trace.active)return;
     suspicion_trace_phase("game-exit");
-    api->Log("GIB PIXEL end draws=%u changes=%u area-stencil-reports=%u",suspicion_trace.draws,suspicion_trace.changes,suspicion_trace.area_reports);
+    api->Log("GIB PIXEL end draws=%u changes=%u area-stencil-reports=%u surface-reports=%u",suspicion_trace.draws,suspicion_trace.changes,suspicion_trace.area_reports,suspicion_trace.surface_reports);
     api->Log("GIB DEPTH end linearize-seen=%d height-fog-seen=%d producer=%u depth-texture=%u grenade-samples=%u",depth_trace.linear_seen,depth_trace.fog_seen,depth_trace.output,depth_trace.depth.id,depth_trace.area_samples);
     suspicion_trace.active=false;
 }
