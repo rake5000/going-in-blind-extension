@@ -110,5 +110,8 @@ static void trace_surface_draw(const LiveConsumer *s){
             (double)hardware,hw[0],hw[1],hw[2],world[0]-hw[0],world[1]-hw[1],world[2]-hw[2],
             (world[0]-hw[0])*map[2]*mask.width,(world[2]-hw[2])*map[3]*mask.height);
     }else api->Log("GIB SURFACE hardware comparison unavailable");
+    GLint radius_loc=live_location(program,U_AREA_EDGE_CM),radius=-1;
+    if(radius_loc>=0)lGetUniformiv(program,radius_loc,&radius);
+    api->Log("GIB EDGE expansion-cm=%d",radius);
     trace_surface_mask(mask,u,v);
 }

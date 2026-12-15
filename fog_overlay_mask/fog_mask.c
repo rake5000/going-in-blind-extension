@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.44-dev","Rake5000","",115);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.45-dev","Rake5000","",115);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -45,6 +45,7 @@ static _Thread_local unsigned call_depth;
 #include "wall_roofs.h"
 #include "batch_shader.h"
 #include "ring_trace.h"
+#include "edge_debug.h"
 #include "area_depth.h"
 #include "surface_trace.h"
 static void changed(void){area_depth_reset();area_depth_reports=0;wall_reset();live_locations_reset();live.valid=live.ready=false;if(!live.phase)live.broken=false;live.failure=0;last_failure=0;reports=map_reports=0;}
@@ -211,7 +212,7 @@ static bool hook(const char *name,DK2ML_PreFn pre,DK2ML_PostFn post){
 static void *shader_source_target;
 static bool shader_source_registered;
 static void log_ready(uint32_t version){
-    api->Log("Ready 0.9.44-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));
+    api->Log("Ready 0.9.45-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));
 }
 static void shader_plugins_loaded(const DK2ML_Event *event,void *user){
     (void)event;(void)user;
@@ -461,6 +462,10 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
         else api->Log("GIB PIXEL diagnostic unavailable: RenderGame contract not matched");
     }
     if(api->Subscribe(DK2ML_EVENT_PLUGINS_LOADED,shader_plugins_loaded,NULL)!=DK2ML_OK)return 1;
+    if(map_space_renderer()&&!native115_offline){
+        if(edge_debug_init())api->Log("GIB edge debug: Ctrl+Alt+F10 opens 0-50 cm live grenade mask slider (default 25 cm)");
+        else api->Log("GIB edge debug slider unavailable; default radius retained");
+    }
     api->Log("GIB batch suspicion masking %s",batch_suspicion_supported?"enabled":"unsupported");
     api->Log("GIB grenade ring masking %s",grenade_ring_return?"enabled":"unsupported");
     /* SDK SymTest v2.0.2 only calls init and never dispatches events.

@@ -50,6 +50,8 @@ int main(void){
         assert((GLuint)packed==0xfedcba98u&&trace_unpack_stencil(packed)==s);
     }
     puts("PASS manual stencil trace scratch encoding");
+    assert(edge_radius_cm==25&&edge_radius_clamp(-1)==0&&edge_radius_clamp(0)==0&&edge_radius_clamp(17)==17&&edge_radius_clamp(50)==50&&edge_radius_clamp(51)==50);
+    puts("PASS live grenade radius default and centimeter bounds");
     {
         const GLfloat inverse[16]={2,0,0,1, 0,3,0,-2, 0,0,4,.5f, 0,0,0,2};
         double world[3]={0};

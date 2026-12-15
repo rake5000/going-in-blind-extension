@@ -316,6 +316,27 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
                     assert(j<3?right[0]<5:right[0]>245);
                 }
             }
+            /* Same shader, same mask and same surface: change the integer
+               radius on successive draws without recompiling or recapturing. */
+            const int tuning[]={0,8,25,0};
+            const GLfloat tune_surface[16]={0,0,0,.20f, 0,0,0,2.f, 0,0,0,0, 0,0,0,1};
+            for(unsigned k=0;k<sizeof tuning/sizeof tuning[0];k++){
+                edge_radius_cm=tuning[k];
+                LiveConsumer edge={0};
+                glClear(GL_COLOR_BUFFER_BIT);area_scope=1;
+                live_consumer_before(&edge,true);area_depth_before(&edge);
+                assert(edge.changed&&edge.map&&edge.area_depth);
+                GLint uploaded=-1;
+                lGetUniformiv(projected_area,lGetUniformLocation(projected_area,"rakeAreaEdgeCm"),&uploaded);
+                assert(uploaded==tuning[k]);
+                lUniformMatrix4fv(lGetUniformLocation(projected_area,"rakeWorldFromClip"),1,GL_FALSE,tune_surface);
+                glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+                area_depth_after(&edge);live_consumer_after(&edge);area_scope=0;
+                glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);
+                assert(tuning[k]==25?right[0]<5:right[0]>245);
+            }
+            edge_radius_cm=EDGE_RADIUS_DEFAULT_CM;
+            puts("PASS live grenade radius adjustment: 0, 8, 25 and 0 cm on successive draws");
             lBindBuffer(0x8a11,ubo);update(0x8a11,0,16,sizes[0]);lBindBuffer(0x8a11,0);
             live_map_transforms_reset();
             puts("PASS grenade world-space edge: concealed, 20 cm, 23 cm and 30 cm surface offsets on two map scales");

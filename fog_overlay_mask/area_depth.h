@@ -74,6 +74,8 @@ static void area_depth_before(LiveConsumer *s){
     lBindSampler(21,0);glBindTexture(GL_TEXTURE_2D,area_depth.texture);
     lActiveTexture((GLenum)active);
     lUniform1i(sampler,21);lUniform2f(clip,area_depth.clip[0],area_depth.clip[1]);
+    GLint edge=live_location(p,U_AREA_EDGE_CM);
+    if(edge>=0)lUniform1i(edge,edge_radius_clamp(edge_radius_cm));
     lUniform1i(flag,1);s->depth_flag=flag;s->area_depth=true;
     if(area_depth_reports<2&&api){
         area_depth_reports++;

@@ -29,3 +29,5 @@ On the guarded 1.14-B renderer, 0.9.36-dev uses a camera-independent map-space c
 0.9.43-dev removes the unsuccessful native-height roof supplement and restores grenade-only world-space boundary sampling with an 8 cm radius, based on the 115 diagnostic measurements. The primary map mask, actual scene depth, all 115 native bindings and manual scene/map trace remain intact. No additional roof pass or supplemental texture.
 
 0.9.44-dev temporarily increases the reconstructed grenade-only boundary sampling radius from 8 cm to 25 cm for maintainer diagnostics. Not a validated release correction. All other rendering paths remain unchanged.
+
+0.9.45-dev provides a temporary in-game GIBe grenade mask debug window (Ctrl+Alt+F10). The slider adjusts the existing world-space expansion in 1 cm increments from 0 to 50 cm, applying on subsequent reconstructed grenade draws without shader reload or map restart. Default 25 cm; session-only, resets on game restart. Ctrl+Alt+F9 records the active radius. No QOL dependency.
