@@ -59,8 +59,8 @@ static int patch_source(char *text,size_t length,size_t capacity,int kind){
     char *copy=malloc(capacity);if(!copy)return -1;memcpy(copy,text,length+1);
     int n=coverage_patch(copy,length,capacity);if(n<0){free(copy);return -1;}
     const char *main=strstr(copy,"void main"),*brace=main?strchr(main,'{'):NULL;
-    const char *declaration="\n// RAKE_ROOF_FAST_V1\nuniform int rakeRoofOnly;\nuniform int rakeRoofSurface;\n";
-    const char *body="\n#if defined(FOG_OF_WAR) && defined(LIGHTING_ENABLED) && !defined(HEIGHT_FADE) && !defined(PIXEL_ALPHA_TEST)\nif (rakeRoofOnly != 0) { float rakeRoofHide = 0.0; if (inAmbientColorIdx != 0) { float rakeRoofSeen = min(texture(inTex5, pxMapTexCoords.xy).r / 0.3, 1.0); rakeRoofHide = 1.0 - rakeRoofSeen * rakeRoofSeen; } rakeGIBCoverage = rakeRoofSurface != 0 ? vec4(rakeRoofHide, gl_FragCoord.z, 0.0, 1.0) : vec4(vec3(rakeRoofHide), 1.0); outFragColor0 = vec4(0.0); return; }\n#endif\n";
+    const char *declaration="\n// RAKE_ROOF_FAST_V1\nuniform int rakeRoofOnly;\n";
+    const char *body="\n#if defined(FOG_OF_WAR) && defined(LIGHTING_ENABLED) && !defined(HEIGHT_FADE) && !defined(PIXEL_ALPHA_TEST)\nif (rakeRoofOnly != 0) { float rakeRoofHide = 0.0; if (inAmbientColorIdx != 0) { float rakeRoofSeen = min(texture(inTex5, pxMapTexCoords.xy).r / 0.3, 1.0); rakeRoofHide = 1.0 - rakeRoofSeen * rakeRoofSeen; } rakeGIBCoverage = vec4(vec3(rakeRoofHide), 1.0); outFragColor0 = vec4(0.0); return; }\n#endif\n";
     size_t d=strlen(declaration),b=strlen(body);if(!brace||(size_t)n+d+b>=capacity){free(copy);return -1;}
     size_t at=(size_t)(brace+1-copy);memmove(copy+at+b,copy+at,(size_t)n-at+1);memcpy(copy+at,body,b);at=(size_t)(main-copy);memmove(copy+at+d,copy+at,(size_t)n+b-at+1);memcpy(copy+at,declaration,d);n+=(int)(d+b);memcpy(text,copy,(size_t)n+1);free(copy);return n;
 }

@@ -48,9 +48,9 @@ static int trace_depth_coord(double f,int size){
 }
 /* Read a bounded color rectangle through a temporary READ framebuffer.
    Never write the native image or bind it to a new draw target. */
-static bool trace_depth_rect_channels(TraceDepthTexture t,int x,int y,int w,int h,GLenum format,GLfloat *value,GLenum *status){
+static bool trace_depth_rect(TraceDepthTexture t,int x,int y,int w,int h,GLfloat *value,GLenum *status){
     *status=0;
-    if((format!=GL_RED&&format!=0x8227)||!t.id||x<0||y<0||w<=0||h<=0||w>17||h>17||x>=t.width||y>=t.height||
+    if(!t.id||x<0||y<0||w<=0||h<=0||w>17||h>17||x>=t.width||y>=t.height||
        w>t.width-x||h>t.height-y||t.compare!=GL_NONE||
        (t.red_type!=GL_FLOAT&&t.red_type!=0x8c17&&t.red_type!=0x8f9c)||
        !capture_load())return false;
@@ -63,18 +63,10 @@ static bool trace_depth_rect_channels(TraceDepthTexture t,int x,int y,int w,int 
     lBindFramebuffer(L_READ,fb);
     lFramebufferTexture2D(L_READ,L_COLOR,GL_TEXTURE_2D,t.id,0);
     glReadBuffer(L_COLOR);*status=lCheckFramebufferStatus(L_READ);
-    if(*status==0x8cd5)glReadPixels(x,y,w,h,format,GL_FLOAT,value);
+    if(*status==0x8cd5)glReadPixels(x,y,w,h,GL_RED,GL_FLOAT,value);
     lBindFramebuffer(L_READ,(GLuint)draw); /* read_end restores this selector */
     glPixelStorei(GL_PACK_SWAP_BYTES,swap);read_end(&state);del(1,&fb);
     return *status==0x8cd5;
-}
-static bool trace_depth_rect(TraceDepthTexture t,int x,int y,int w,int h,GLfloat *value,GLenum *status){
-    return trace_depth_rect_channels(t,x,y,w,h,GL_RED,value,status);
-}
-static bool trace_roof_sample(TraceDepthTexture t,int x,int y,GLfloat value[2],GLenum *status){
-    value[0]=value[1]=-1.f;
-    return trace_depth_rect_channels(t,x,y,1,1,0x8227,value,status)&&
-        isfinite(value[0])&&isfinite(value[1])&&value[0]>=0.f&&value[0]<=1.f&&value[1]>=0.f&&value[1]<=1.f;
 }
 static bool trace_depth_sample(TraceDepthTexture t,int x,int y,GLfloat *value,GLenum *status){
     *value=-1.f;

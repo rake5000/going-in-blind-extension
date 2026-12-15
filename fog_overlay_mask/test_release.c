@@ -59,17 +59,6 @@ int main(void){
         assert(fabs(trace_surface_mix(0.,1.,.5,.25,.5,.5)-.4375)<1e-9);
         assert(trace_surface_clamp(-1,8)==0&&trace_surface_clamp(8,8)==7);
         puts("PASS manual surface reconstruction, bilinear lookup and edge clamp");
-        const double scene[3]={0.,2.,0.},near_roof[3]={.06,2.,.06},far_roof[3]={0.,1.8,0.};
-        double nd=trace_roof_distance(scene,near_roof),fd=trace_roof_distance(scene,far_roof);
-        assert(nd<.1&&fd>.1);
-        assert(!strcmp(trace_roof_decision(1,0.,1.,nd),"accepted"));
-        assert(!strcmp(trace_roof_decision(1,0.,1.,fd),"depth-mismatch"));
-        assert(!strcmp(trace_roof_decision(1,0.,0.,-1.),"no-roof-concealment"));
-        assert(!strcmp(trace_roof_decision(1,1.,1.,fd),"map-already-concealed"));
-        assert(!strcmp(trace_roof_decision(1,.5,.25,nd),"no-additional-concealment"));
-        assert(!strcmp(trace_roof_decision(0,0.,1.,nd),"disabled"));
-        assert(!strcmp(trace_roof_decision(1,0.,1.,-1.),"invalid-reconstruction"));
-        puts("PASS manual roof trace depth matching and decision attribution");
     }
     assert(FOM_DIRECT_MODE&&FOM_FAST_ROOF);assert(perf_begin(P_ROOF)==-1&&perf_cpu_begin()==0);
     CreateDirectoryW(config_dir(),NULL);const wchar_t *path=L"offline-release-config\\settings.ini";

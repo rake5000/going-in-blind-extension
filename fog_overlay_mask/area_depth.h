@@ -75,16 +75,6 @@ static void area_depth_before(LiveConsumer *s){
     lActiveTexture((GLenum)active);
     lUniform1i(sampler,21);lUniform2f(clip,area_depth.clip[0],area_depth.clip[1]);
     lUniform1i(flag,1);s->depth_flag=flag;s->area_depth=true;
-    GLint roof_flag=live_location(p,U_AREA_ROOF_ENABLED),roof_sampler=live_location(p,U_AREA_ROOF);
-    if(roof_flag>=0)lUniform1i(roof_flag,0);
-    if(roof_flag>=0&&roof_sampler>=0&&roof_surface.valid&&roof_surface.context==live.context&&
-       roof_surface.width==live.width&&roof_surface.height==live.height&&
-       (GLuint)target!=roof_surface.target&&glIsTexture(roof_surface.texture)){
-        glGetIntegerv(0x84e0,&active);lActiveTexture(0x84c0+20);
-        glGetIntegerv(GL_TEXTURE_BINDING_2D,&s->roof_binding);lGetIntegeri_v(0x8919,20,&s->roof_sampler);
-        lBindSampler(20,0);glBindTexture(GL_TEXTURE_2D,roof_surface.texture);lActiveTexture((GLenum)active);
-        lUniform1i(roof_sampler,20);lUniform1i(roof_flag,1);s->roof_flag=roof_flag;s->area_roof=true;
-    }
     if(area_depth_reports<2&&api){
         area_depth_reports++;
         api->Log("GIB grenade surface depth active: native texture=%u %dx%d source-fbo=%u target-fbo=%d clip=%.7g,%.7g",
@@ -96,7 +86,6 @@ static void area_depth_after(LiveConsumer *s){
     if(!s->area_depth)return;
     lUniform1i(s->depth_flag,0);
     GLint active=0;glGetIntegerv(0x84e0,&active);
-    if(s->area_roof){lUniform1i(s->roof_flag,0);lActiveTexture(0x84c0+20);glBindTexture(GL_TEXTURE_2D,(GLuint)s->roof_binding);lBindSampler(20,(GLuint)s->roof_sampler);s->area_roof=false;}
     lActiveTexture(0x84c0+21);glBindTexture(GL_TEXTURE_2D,(GLuint)s->depth_binding);
     lBindSampler(21,(GLuint)s->depth_sampler);lActiveTexture((GLenum)active);
     s->area_depth=false;

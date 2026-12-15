@@ -25,3 +25,5 @@ On the guarded 1.14-B renderer, 0.9.36-dev uses a camera-independent map-space c
 0.9.41-dev extends the manual Ctrl+Alt+F9 trace with the bound native-height roof concealment/depth texel and CPU-estimated surface match decision. No rendering changes from 0.9.40-dev.
 
 0.9.42-dev fixes the Windows header `near`/`far` macro collision in the new roof-trace regression fixture. Diagnostic and rendering behavior are unchanged.
+
+0.9.43-dev removes the unsuccessful native-height roof supplement and restores grenade-only world-space boundary sampling with an 8 cm radius, based on the 115 diagnostic measurements. The primary map mask, actual scene depth, all 115 native bindings and manual scene/map trace remain intact. No additional roof pass or supplemental texture.
