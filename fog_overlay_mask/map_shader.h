@@ -65,12 +65,13 @@ static int patch_map_fragment(char *text,size_t length,size_t capacity){
         /* Native wall-top geometry extends beyond the captured roof/floor
            footprint: the 115 traces put the nearest fully concealed texel
            about 6.1-6.6 cm away in the measured reproduction.
+           Temporary 25 cm diagnostic to distinguish coverage from other causes.
            Probe a fixed world-space radius, not a fixed texel radius. */
         "float rakeAreaWorldEdgeHide(sampler2D maskTex, vec2 uv) {\n"
         "    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return 0.0;\n"
         "    float h = texture(maskTex, uv).r;\n"
         "    if (h >= 1.0) return h;\n"
-        "    vec2 radius = 0.08 * inMapSize.zw;\n"
+        "    vec2 radius = 0.25 * inMapSize.zw;\n"
         "    vec2 diagonal = radius * 0.70710678;\n"
         "    h = max(h, texture(maskTex, uv + vec2( radius.x, 0.0)).r);\n"
         "    h = max(h, texture(maskTex, uv + vec2(-radius.x, 0.0)).r);\n"

@@ -296,11 +296,11 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
             }
             /* Use the existing straight concealment boundary at UV.x=.5.
                Keep the texture unchanged while changing world dimensions;
-               6.1 and 6.6 cm outside the edge must be hidden, 10 cm must not. */
+               20 and 23 cm outside the edge must be hidden, 30 cm must not. */
             void (APIENTRY *update)(GLenum,intptr_t,intptr_t,const void*)=(void*)wglGetProcAddress("glBufferSubData");
             assert(update);
             const GLfloat sizes[2][4]={{2.f,2.f,.5f,.5f},{32.f,20.f,1.f/32.f,1.f/20.f}};
-            const float surface_x[]={-.02f,.061f,.066f,.10f};
+            const float surface_x[]={-.02f,.20f,.23f,.30f};
             for(unsigned m=0;m<2;m++){
                 lBindBuffer(0x8a11,ubo);update(0x8a11,0,16,sizes[m]);lBindBuffer(0x8a11,0);
                 for(unsigned j=0;j<4;j++){
@@ -318,9 +318,9 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
             }
             lBindBuffer(0x8a11,ubo);update(0x8a11,0,16,sizes[0]);lBindBuffer(0x8a11,0);
             live_map_transforms_reset();
-            puts("PASS grenade world-space edge: concealed, 6.1 cm, 6.6 cm and 10 cm surface offsets on two map scales");
+            puts("PASS grenade world-space edge: concealed, 20 cm, 23 cm and 30 cm surface offsets on two map scales");
             area_depth_reset(); /* Missing producer must restore the plane fallback. */
-            lUniform2f(floor_loc,.066f,0.f);glClear(GL_COLOR_BUFFER_BIT);
+            lUniform2f(floor_loc,.23f,0.f);glClear(GL_COLOR_BUFFER_BIT);
             area_scope=1;draw(false,1);area_scope=0;
             glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);assert(right[0]>245);
             free(pixels);lBindBuffer(0x88ec,(GLuint)old_unpack);

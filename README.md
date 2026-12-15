@@ -27,3 +27,5 @@ On the guarded 1.14-B renderer, 0.9.36-dev uses a camera-independent map-space c
 0.9.42-dev fixes the Windows header `near`/`far` macro collision in the new roof-trace regression fixture. Diagnostic and rendering behavior are unchanged.
 
 0.9.43-dev removes the unsuccessful native-height roof supplement and restores grenade-only world-space boundary sampling with an 8 cm radius, based on the 115 diagnostic measurements. The primary map mask, actual scene depth, all 115 native bindings and manual scene/map trace remain intact. No additional roof pass or supplemental texture.
+
+0.9.44-dev temporarily increases the reconstructed grenade-only boundary sampling radius from 8 cm to 25 cm for maintainer diagnostics. Not a validated release correction. All other rendering paths remain unchanged.
