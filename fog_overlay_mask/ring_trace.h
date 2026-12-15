@@ -50,6 +50,7 @@ static void trace_shader_program(GLuint program){
 /* Manual one-pixel draw attribution. No readbacks on ordinary frames.
    Sample the same default-framebuffer pixel before/after each native draw. */
 static struct {bool down,active;double u,v;unsigned draws,changes,area_reports;const char *phase;uintptr_t base;} suspicion_trace;
+#include "depth_trace.h"
 /* Keep the existing 32-bit texture name and encode the optional stencil
    reading in the unused upper scratch bits. Zero means unavailable. */
 static uint64_t trace_pack_texture_stencil(GLuint texture,int stencil){
@@ -80,7 +81,10 @@ static uint64_t suspicion_trace_pixel(int *stencil){
 }
 static void suspicion_trace_phase(const char *phase){
     if(!suspicion_trace.active)return;
-    suspicion_trace.phase=phase;int stencil=-1;uint64_t pixel=suspicion_trace_pixel(&stencil);
+    suspicion_trace.phase=phase;
+    if(live.loaded&&live.context==wglGetCurrentContext()&&(!strcmp(phase,"ui-entry")||!strcmp(phase,"area-entry")))
+        trace_depth_report(phase,suspicion_trace.u,suspicion_trace.v);
+    int stencil=-1;uint64_t pixel=suspicion_trace_pixel(&stencil);
     if(pixel)api->Log("GIB PIXEL phase=%s rgba=%08x stencil=%d",phase,(unsigned)pixel,stencil);
     else api->Log("GIB PIXEL phase=%s default framebuffer unavailable",phase);
 }
@@ -92,6 +96,7 @@ static void suspicion_trace_start(void){
         if(w&&GetClientRect(w,&rect)&&GetCursorPos(&point)&&ScreenToClient(w,&point)&&rect.right>0&&rect.bottom>0&&point.x>=0&&point.x<rect.right&&point.y>=0&&point.y<rect.bottom){
             suspicion_trace.u=(point.x+.5)/rect.right;suspicion_trace.v=(point.y+.5)/rect.bottom;
             suspicion_trace.active=true;suspicion_trace.draws=suspicion_trace.changes=suspicion_trace.area_reports=0;trace_unknown_count=0;
+            memset(&depth_trace,0,sizeof depth_trace);
             suspicion_trace.base=(uintptr_t)GetModuleHandleW(NULL);
             api->Log("GIB PIXEL start cursor=%ld,%ld client=%ld,%ld",point.x,point.y,rect.right,rect.bottom);
             suspicion_trace_phase("game-entry");
@@ -102,6 +107,9 @@ static void suspicion_trace_start(void){
 static void suspicion_trace_draw_pre(DK2ML_Regs *r){
     r->scratch[1]=r->scratch[2]=r->scratch[3]=0;
     if(!suspicion_trace.active||wall_replay)return;
+    /* Native linearization can use an offscreen target; observe it before
+       the legacy default-framebuffer-only colour trace returns early. */
+    trace_depth_draw(suspicion_trace.u,suspicion_trace.v,suspicion_trace.base,trace_vertex_return);
     int stencil=-1;uint64_t before=suspicion_trace_pixel(area_scope?&stencil:NULL);if(!before)return;
     GLint program=0;glGetIntegerv(0x8b8d,&program);
     GLint active=0,tex0=0;glGetIntegerv(0x84e0,&active);
@@ -172,5 +180,6 @@ static void suspicion_trace_game_post(DK2ML_Regs *r,void *u){
     (void)r;(void)u;if(!suspicion_trace.active)return;
     suspicion_trace_phase("game-exit");
     api->Log("GIB PIXEL end draws=%u changes=%u area-stencil-reports=%u",suspicion_trace.draws,suspicion_trace.changes,suspicion_trace.area_reports);
+    api->Log("GIB DEPTH end linearize-seen=%d height-fog-seen=%d producer=%u depth-texture=%u grenade-samples=%u",depth_trace.linear_seen,depth_trace.fog_seen,depth_trace.output,depth_trace.depth.id,depth_trace.area_samples);
     suspicion_trace.active=false;
 }

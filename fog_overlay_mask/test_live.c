@@ -638,6 +638,34 @@ int main(int argc,char **argv){
     puts("PASS optional timestamp profiler: unavailable results never read, completed results consumed, abandoned samples discarded, no queries when disabled");
     map_native_fixture_regression();
     map_regression(patched,width,height,&probe_api);
+    /* Manual depth reader must not alter either framebuffer, texture, pixel
+       pack state or the native texture's contents. Use a known R32F image. */
+    {
+        GLuint image=0;GLint old_tex=0,old_unpack=0,old_read=0,old_draw=0,old_pack=0,old_buffer=0,old_swap=0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&old_tex);glGetIntegerv(0x88ef,&old_unpack);
+        glGetIntegerv(L_READ_BINDING,&old_read);glGetIntegerv(L_DRAW_BINDING,&old_draw);
+        glGetIntegerv(GL_READ_BUFFER,&old_buffer);glGetIntegerv(0x88ed,&old_pack);glGetIntegerv(GL_PACK_SWAP_BYTES,&old_swap);
+        glGenTextures(1,&image);glBindTexture(GL_TEXTURE_2D,image);lBindBuffer(0x88ec,0);
+        const GLfloat samples[]={.125f,.25f,.5f,.75f};
+        glTexImage2D(GL_TEXTURE_2D,0,0x822e,2,2,0,GL_RED,GL_FLOAT,samples);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glBindTexture(GL_TEXTURE_2D,(GLuint)old_tex);lBindBuffer(0x88ec,(GLuint)old_unpack);
+        TraceDepthTexture info=trace_depth_info(image);
+        assert(info.id==image&&info.width==2&&info.height==2&&info.format==0x822e&&info.red_type==GL_FLOAT);
+        assert(trace_depth_coord(0.,2)==0&&trace_depth_coord(.75,2)==1&&trace_depth_coord(1.,2)==1&&trace_depth_coord(-1.,2)==-1);
+        GLenum status=0;GLfloat value=-1.f;
+        assert(trace_depth_sample(info,1,1,&value,&status)&&status==0x8cd5&&fabsf(value-.75f)<1e-6f);
+        assert(trace_depth_sample(info,0,0,&value,&status)&&fabsf(value-.125f)<1e-6f);
+        assert(!trace_depth_sample(info,2,0,&value,&status));
+        GLint state=0;glGetIntegerv(L_READ_BINDING,&state);assert(state==old_read);
+        glGetIntegerv(L_DRAW_BINDING,&state);assert(state==old_draw);
+        glGetIntegerv(GL_READ_BUFFER,&state);assert(state==old_buffer);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D,&state);assert(state==old_tex);
+        glGetIntegerv(0x88ed,&state);assert(state==old_pack);
+        glGetIntegerv(GL_PACK_SWAP_BYTES,&state);assert(state==old_swap);
+        glDeleteTextures(1,&image);assert(glGetError()==GL_NO_ERROR);
+        puts("PASS manual native depth texture probe: one-texel float sample, bounds and GL state restored");
+    }
     free(reference);free(actual);free(reference_stencil);free(actual_stencil);free(reference_depth);free(actual_depth);
     wglMakeCurrent(NULL,NULL);wglDeleteContext(ctx);ReleaseDC(window,dc);DestroyWindow(window);puts("No game launched or controlled.");return 0;
 }
