@@ -15,3 +15,5 @@ Rake5000 source, tests and build scripts use [PolyForm Noncommercial 1.0.0](Poly
 On the guarded 1.14-B renderer, 0.9.36-dev uses a camera-independent map-space concealment texture for the existing overlay consumers. The single-sample 2048-square mask reuses native fog and interior coverage; older renderer contracts retain screen-space masking. This candidate requires local graphics and tilted-camera validation.
 
 0.9.37-dev keeps the 0.9.36-dev map mask, scene depth and native-height roof supplement. On 115, shader composition is hooked before the CRC at the two audited AppendShaderAndIncludes call sites. Wrapper and scoped direct GL draws are separate routes. The 115 readiness line is emitted only after the required deferred shader hooks are installed. Local regression and runtime verification are pending.
+
+0.9.38-dev restores the historical installer-facing regression PASS marker, retains the separate 115 executable rejection check, and adds an unsupported-version check. No rendering or shader behavior changes.

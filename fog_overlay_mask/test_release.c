@@ -259,7 +259,13 @@ int main(void){
     version=115;
     options=draw_hooks=0;
     assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0);
-    puts("PASS renderer guards: reject wrong texture offset, call context, target and unreviewed 115 executable before hooking");
+    /* Preserve the installer-facing historical marker and its unsupported
+       version check independently of the new 115 executable identity check. */
+    version=116;
+    assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0);
+    puts("PASS 114 renderer guards: reject wrong texture offset, call context, target and unsupported version before hooking");
+    version=115;
+    puts("PASS 115 renderer guard: reject unreviewed executable before hooking");
     {
     /* Exact 115 caller classification; the Camera final quad and ordinary
        sound draw callers do not become trajectory/ring candidates. */
