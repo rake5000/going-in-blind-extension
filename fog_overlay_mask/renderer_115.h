@@ -10,8 +10,25 @@ static const unsigned char *verified115(const char *name,uintptr_t rva,const uns
     return p;
 }
 #define GIB115_ENTRY(name,rva,...) verified115(name,rva,(const unsigned char[]){__VA_ARGS__},sizeof((const unsigned char[]){__VA_ARGS__}))
-#define GIB115_BYTES(rva,...) (!memcmp((const void*)(native115_base+(rva)),(const unsigned char[]){__VA_ARGS__},sizeof((const unsigned char[]){__VA_ARGS__})))
-#define GIB115_CALL(rva,target) direct_call((const unsigned char*)(native115_base+(rva)),target)
+static bool window115_matches(uintptr_t rva,const unsigned char *expected,size_t n){
+    const unsigned char *actual=(const unsigned char*)(native115_base+rva);
+    for(size_t i=0;i<n;i++){
+        if(actual[i]!=expected[i]){
+            api->Log("GIB 115 native guard: window RVA 0x%x byte +0x%x expected %02x actual %02x",
+                     (unsigned)rva,(unsigned)i,(unsigned)expected[i],(unsigned)actual[i]);
+            return false;
+        }
+    }
+    return true;
+}
+static bool call115_matches(uintptr_t rva,const void *target){
+    if(direct_call((const unsigned char*)(native115_base+rva),target))return true;
+    api->Log("GIB 115 native guard: direct call RVA 0x%x expected target RVA 0x%x",
+             (unsigned)rva,(unsigned)((uintptr_t)target-native115_base));
+    return false;
+}
+#define GIB115_BYTES(rva,...) window115_matches(rva,(const unsigned char[]){__VA_ARGS__},sizeof((const unsigned char[]){__VA_ARGS__}))
+#define GIB115_CALL(rva,target) call115_matches(rva,target)
 /* SymTest maps the game EXE with DONT_RESOLVE_DLL_REFERENCES, so
    GetModuleHandleW(NULL) is the tester and game IAT entries are unbound.
    Derive the mapped game image from a verified symbol in both hosts. */
@@ -77,7 +94,7 @@ static bool configure_renderer_115(void){
        !GIB115_CALL(0x16dab7,vertex)||!GIB115_CALL(0x16ded2,vertex)||!GIB115_CALL(0x16e4de,vertex)||
        !GIB115_CALL(0x15ea90,client)||
        !GIB115_BYTES(0x1c901d,0x4c,0x8b,0xcb,0x48,0x8d,0x95,0xd8,0,0,0,0x48,0x8b,0xcf,0xe8,0x61,0x0b,0,0,0x8b,0x85,0xd8,0,0,0)||
-       !GIB115_BYTES(0x1c923e,0x4c,0x8b,0xcb,0x48,0x8d,0x95,0xc8,0,0,0,0x48,0x8b,0xcf,0xe8,0x40,0x09,0,0,0x44,0x8b,0x9d,0xc8,0,0,0)||
+       !GIB115_BYTES(0x1c923e,0x4c,0x8b,0xcb,0x48,0x8d,0x95,0xc8,0,0,0,0x48,0x8b,0xcf,0xe8,0x40,0x09,0,0,0x44,0x8b,0xbd,0xc8,0,0,0)||
        !GIB115_CALL(0x1c902a,append)||!GIB115_CALL(0x1c924b,append)||
        !GIB115_BYTES(0x185224,0x8b,0x95,0x24,0x09,0,0,0xff,0x50,0x28)||
        !GIB115_BYTES(0x185652,0x85,0xed,0x74,0x13,0x45,0x33,0xc9,0x41,0xb8,0x03,0x14,0,0,0x8b,0xd7,0xff,0x15,0x11,0x31,0x5e,0,0xeb,0x0b,0x44,0x8b,0xc7,0x33,0xd2,0xff,0x15,0x0c,0x31,0x5e,0)||

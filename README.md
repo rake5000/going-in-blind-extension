@@ -19,3 +19,5 @@ On the guarded 1.14-B renderer, 0.9.36-dev uses a camera-independent map-space c
 0.9.38-dev restores the historical installer-facing regression PASS marker, retains the separate 115 executable rejection check, and adds an unsupported-version check. No rendering or shader behavior changes.
 
 0.9.39-dev derives the exact game PE from the mapped native symbol rather than the host process executable. The SDK's offline image has unresolved imports and never receives PLUGINS_LOADED; validate the exact OpenGL call/IAT slots and exercise deferred hook registration via the tester's stubs, retaining the actual resolved import checks and deferred event order in game. Offline readiness is not runtime validation.
+
+0.9.40-dev corrects the fragment composition call-window byte at RVA 0x1c9252 (0xBD, not 0x9D) and adds precise native guard diagnostics. All six byte windows and sixteen direct call targets were compared with the pinned 115 research. No rendering changes.
