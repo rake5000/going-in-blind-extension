@@ -10,7 +10,8 @@ static struct {
     int width,height,samples;GLfloat positions[32][2];
     bool attempted,valid,fast_used,programmed,map_mode;unsigned passes,errors;GLenum error;
 } wall_roofs;
-static void wall_reset(void){wall_roofs.attempted=wall_roofs.valid=false;live.roof_aligned=false;live_wall_ready=false;live_primary_mask=0;live.map_ready=false;live.map_binding=-1;live.map_rejected=0;live.map_rejected_program=0;}
+#include "roof_surface.h"
+static void wall_reset(void){roof_surface.valid=false;wall_roofs.attempted=wall_roofs.valid=false;live.roof_aligned=false;live_wall_ready=false;live_primary_mask=0;live.map_ready=false;live.map_binding=-1;live.map_rejected=0;live.map_rejected_program=0;}
 /* Prepare the native scene route without allocating/copying scene color or
    depth/stencil, whether the game renders to the window or an offscreen FBO. */
 #ifdef FOG_MASK_TEST
@@ -108,6 +109,7 @@ static void wall_capture(void *shader){
     if(depth)glEnable(GL_DEPTH_TEST);if(stencil)glEnable(GL_STENCIL_TEST);lColorMaski(7,state.mask[0],state.mask[1],state.mask[2],state.mask[3]);lBlendFuncSeparatei(7,(GLenum)state.src,(GLenum)state.dst,(GLenum)state.srca,(GLenum)state.dsta);lBlendEquationSeparatei(7,(GLenum)state.eq,(GLenum)state.eqa);if(state.blend)lEnablei(GL_BLEND,7);else lDisablei(GL_BLEND,7);lBindFramebuffer(L_DRAW,(GLuint)current);
     GLenum error=live_errors(&wall_roofs.errors);if(error)wall_roofs.error=error;
     wall_roofs.valid=error==0;if(wall_roofs.valid&&map)live.map_binding=map_binding;wall_roofs.passes++;
+    if(wall_roofs.valid&&map)roof_surface_capture(shader,(GLuint)program,model,probe,map_uniform);
 }
 static void wall_finish(void){
     live_wall_ready=false;if(!live.ready||!wall_roofs.valid)return;

@@ -211,7 +211,7 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
         unsigned prior_calls=mock_roof_calls;
         assert(solid_pre(&solid,NULL)==DK2ML_CALL_ORIGINAL);
         roofs_pre(&roof,NULL);assert(roof.scratch[0]);roofs_post(&roof,NULL);solid_post(&solid,NULL);
-        assert(wall_roofs.valid&&wall_roofs.map_mode&&wall_roofs.samples==0&&mock_roof_calls==prior_calls+2);
+        assert(wall_roofs.valid&&wall_roofs.map_mode&&wall_roofs.samples==0&&mock_roof_calls==prior_calls+3&&roof_surface.valid);
         assert(wall_roofs.width==FOM_MAP_SIZE&&wall_roofs.height==FOM_MAP_SIZE);
         assert(roof_direct_finish()&&live.map_ready&&live.copies==0&&live.map_binding==3);
         GLint restored[4],map_flag=-1,restored_fb;
@@ -294,33 +294,42 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
                 lActiveTexture((GLenum)after_active);
                 assert(flag==0&&tex21==prior_tex21&&sampler21==prior_sampler21&&after_active==active);
             }
-            /* Use the existing straight concealment boundary at UV.x=.5.
-               Keep the texture unchanged while changing world dimensions;
-               4 cm outside the edge must be hidden, 8 cm must not. */
-            void (APIENTRY *update)(GLenum,intptr_t,intptr_t,const void*)=(void*)wglGetProcAddress("glBufferSubData");
-            assert(update);
-            const GLfloat sizes[2][4]={{2.f,2.f,.5f,.5f},{32.f,20.f,1.f/32.f,1.f/20.f}};
-            const float surface_x[]={-.02f,.04f,.08f};
-            for(unsigned m=0;m<2;m++){
-                lBindBuffer(0x8a11,ubo);update(0x8a11,0,16,sizes[m]);lBindBuffer(0x8a11,0);
-                for(unsigned j=0;j<3;j++){
-                    const GLfloat fixed_surface[16]={0,0,0,surface_x[j], 0,0,0,2.f, 0,0,0,0, 0,0,0,1};
-                    LiveConsumer edge={0};
-                    glClear(GL_COLOR_BUFFER_BIT);area_scope=1;
-                    live_consumer_before(&edge,true);area_depth_before(&edge);
-                    assert(edge.changed&&edge.map&&edge.area_depth);
-                    lUniformMatrix4fv(lGetUniformLocation(projected_area,"rakeWorldFromClip"),1,GL_FALSE,fixed_surface);
-                    glDrawArrays(GL_TRIANGLE_STRIP,0,4);
-                    area_depth_after(&edge);live_consumer_after(&edge);area_scope=0;
-                    glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);
-                    assert(j<2?right[0]<5:right[0]>245);
-                }
+            /* Use the native-height fixture's actual captured roof at
+               clip Z=.25. Clear map coverage to isolate the supplement. */
+            assert(roof_surface.valid);
+            GLint old_read=0;glGetIntegerv(L_READ_BINDING,&old_read);
+            lBindFramebuffer(L_READ,roof_surface.target);glReadBuffer(L_MASK);
+            GLfloat roof_pixel[2]={0};
+            glReadPixels(width*5/8,height/2,1,1,0x8227,GL_FLOAT,roof_pixel);
+            lBindFramebuffer(L_READ,(GLuint)old_read);
+            assert(roof_pixel[0]>.99f&&fabsf(roof_pixel[1]-.625f)<1e-5f);
+            GLuint original_mask=live_primary_mask,empty=0;unsigned char zero_mask=0;
+            glGenTextures(1,&empty);glBindTexture(GL_TEXTURE_2D,empty);
+            glTexImage2D(GL_TEXTURE_2D,0,0x8229,1,1,0,GL_RED,GL_UNSIGNED_BYTE,&zero_mask);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+            glBindTexture(GL_TEXTURE_2D,(GLuint)original_tex);live_primary_mask=empty;
+            GLint tex20=0,sampler20=0;
+            lActiveTexture(0x84c0+20);glGetIntegerv(GL_TEXTURE_BINDING_2D,&tex20);
+            lGetIntegeri_v(0x8919,20,&sampler20);lActiveTexture((GLenum)active);
+            for(int same=0;same<2;same++){
+                float clip_z=same?.25f:-.25f;
+                for(size_t j=0;j<(size_t)width*height;j++)pixels[j]=1.f/(2.f-clip_z);
+                glBindTexture(GL_TEXTURE_2D,depth);glTexSubImage2D(GL_TEXTURE_2D,0,0,0,width,height,GL_RED,GL_FLOAT,pixels);
+                glBindTexture(GL_TEXTURE_2D,(GLuint)original_tex);
+                glClear(GL_COLOR_BUFFER_BIT);area_scope=1;draw(false,1);area_scope=0;
+                glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);
+                assert(same?right[0]<5:right[0]>245);
+                GLint flag=-1,restored_tex=-1,restored_sampler=-1;
+                lGetUniformiv(projected_area,lGetUniformLocation(projected_area,"rakeAreaRoofEnabled"),&flag);
+                lActiveTexture(0x84c0+20);glGetIntegerv(GL_TEXTURE_BINDING_2D,&restored_tex);
+                lGetIntegeri_v(0x8919,20,&restored_sampler);lActiveTexture((GLenum)active);
+                assert(flag==0&&restored_tex==tex20&&restored_sampler==sampler20);
             }
-            lBindBuffer(0x8a11,ubo);update(0x8a11,0,16,sizes[0]);lBindBuffer(0x8a11,0);
-            live_map_transforms_reset();
-            puts("PASS grenade world-space edge: concealed, 4 cm and 8 cm surface offsets on two map scales");
+            live_primary_mask=original_mask;glDeleteTextures(1,&empty);
+            puts("PASS native-height roof supplement: exact surface accepted, separate floor rejected, texture/sampler restored");
             area_depth_reset(); /* Missing producer must restore the plane fallback. */
-            lUniform2f(floor_loc,.04f,0.f);glClear(GL_COLOR_BUFFER_BIT);
+            lUniform2f(floor_loc,.5f,0.f);glClear(GL_COLOR_BUFFER_BIT);
             area_scope=1;draw(false,1);area_scope=0;
             glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);assert(right[0]>245);
             free(pixels);lBindBuffer(0x88ec,(GLuint)old_unpack);

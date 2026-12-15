@@ -7,7 +7,7 @@ int main(void){
   char path[200],text[65536],copy[65536];snprintf(path,sizeof path,"fixtures/%s",names[i]);FILE *f=fopen(path,"rb");assert(f);size_t n=fread(text,1,sizeof text-1,f);fclose(f);text[n]=0;memcpy(copy,text,n+1);
   assert(patch_source(text,n,n+1,kinds[i])<0&&!strcmp(text,copy));int size=patch_source(text,n,sizeof text,kinds[i]);assert(size>(int)n&&strlen(text)==(size_t)size);assert(patch_source(text,size,sizeof text,kinds[i])==size);
   if(kinds[i]==3){
-   assert(!strstr(text,"rakeLiveTrajectory")&&strstr(text,"RAKE_ROOF_FAST_V1"));
+   assert(!strstr(text,"rakeLiveTrajectory")&&strstr(text,"RAKE_ROOF_FAST_V1")&&strstr(text,"vec4(rakeRoofHide, gl_FragCoord.z, 0.0, 1.0)"));
    char original[65536],base_only[65536];FILE *again=fopen(path,"rb");assert(again);
    size_t original_n=fread(original,1,65535,again);fclose(again);original[original_n]=0;memcpy(base_only,original,original_n+1);
    int base=coverage_patch(base_only,original_n,sizeof base_only);assert(base>0);memcpy(copy,original,original_n+1);
@@ -32,9 +32,9 @@ int main(void){
     assert(strstr(mapped,"RAKE_MAP_AREA_PLANE_V1")&&strstr(mapped,"rakeMapHideArea(rakeLiveMask, planeMapCoords)"));
     assert(!strstr(mapped,"float rakeHide = rakeMapHide(rakeLiveMask)"));
     assert(strstr(mapped,"RAKE_MAP_AREA_DEPTH_V1")&&strstr(mapped,"texelFetch(rakeAreaDepth")&&strstr(mapped,"(1.0/d - rakeAreaDepthClip.y) / rakeAreaDepthClip.x"));
-    assert(strstr(mapped,"RAKE_MAP_AREA_WORLD_EDGE_V1")&&strstr(mapped,"0.06 * inMapSize.zw")&&strstr(mapped,"radius * 0.70710678")&&strstr(mapped,"return rakeAreaWorldEdgeHide(maskTex, surface)"));
-    assert(!strstr(mapped,"return rakeAreaWorldEdgeHide(maskTex, uv)"));
-   }else assert(!strstr(mapped,"RAKE_MAP_AREA_PLANE_V1")&&!strstr(mapped,"rakeAreaDepthEnabled")&&!strstr(mapped,"rakeAreaWorldEdgeHide")&&strstr(mapped,"rakeMapHide(rakeLiveMask)"));
+    assert(strstr(mapped,"RAKE_MAP_AREA_ROOF_SURFACE_V1")&&strstr(mapped,"rakeAreaRoofHide(sceneWS, h)")&&strstr(mapped,"dot(delta, delta) <= 0.01"));
+    assert(!strstr(mapped,"RAKE_MAP_AREA_WORLD_EDGE_V1"));
+   }else assert(!strstr(mapped,"RAKE_MAP_AREA_PLANE_V1")&&!strstr(mapped,"rakeAreaDepthEnabled")&&!strstr(mapped,"rakeAreaRoofEnabled")&&strstr(mapped,"rakeMapHide(rakeLiveMask)"));
    assert(patch_map_fragment(mapped,(size_t)mn,sizeof mapped)==mn);
   }
   const char *marker=kinds[i]==3?"RAKE_GIB_COVERAGE_V1":(kinds[i]==2?"RAKE_LIVE_AREA_V1":(kinds[i]==4?"RAKE_LIVE_THROW_V1":"RAKE_LIVE_FOV_V1"));assert(strstr(text,marker));snprintf(path,sizeof path,"fixtures/patched-%s",names[i]);f=fopen(path,"wb");assert(f);assert(fwrite(text,1,(size_t)size,f)==(size_t)size);fclose(f);printf("PASS live shader patch: %s, capacity guard and idempotency\n",names[i]);
