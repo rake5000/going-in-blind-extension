@@ -185,10 +185,6 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
     lUniformBlockBinding(other,other_block,4);
     lUniformBlockBinding(projected_area,projected_block,4);
     lBindBuffer(0x8a11,0);
-    GLfloat traced_map[4]={0};GLint restored_ubo=-1;
-    assert(trace_surface_map_size(projected_area,projected_block,traced_map));
-    assert(traced_map[0]==2.f&&traced_map[1]==2.f&&traced_map[2]==.5f&&traced_map[3]==.5f);
-    glGetIntegerv(0x8a28,&restored_ubo);assert(restored_ubo==0);
     /* A singular camera must never be treated as a valid transform. */
     GLfloat zero[16]={0},identity[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1},inverse[16];
     assert(!map_clip_inverse(zero,identity,inverse)&&map_clip_inverse(identity,identity,inverse));
@@ -294,16 +290,16 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
                 lActiveTexture((GLenum)after_active);
                 assert(flag==0&&tex21==prior_tex21&&sampler21==prior_sampler21&&after_active==active);
             }
-            /* Use the existing straight concealment boundary at UV.x=.5.
-               Keep the texture unchanged while changing world dimensions;
-               20 and 23 cm outside the edge must be hidden, 30 cm must not. */
+            /* No blanket boundary expansion: a reconstructed surface on
+               either side of the same straight map edge retains its own
+               concealment, even for adjacent discovered surfaces. */
             void (APIENTRY *update)(GLenum,intptr_t,intptr_t,const void*)=(void*)wglGetProcAddress("glBufferSubData");
             assert(update);
             const GLfloat sizes[2][4]={{2.f,2.f,.5f,.5f},{32.f,20.f,1.f/32.f,1.f/20.f}};
-            const float surface_x[]={-.02f,.20f,.23f,.30f};
+            const float surface_x[]={-.04f,.04f,.066f};
             for(unsigned m=0;m<2;m++){
                 lBindBuffer(0x8a11,ubo);update(0x8a11,0,16,sizes[m]);lBindBuffer(0x8a11,0);
-                for(unsigned j=0;j<4;j++){
+                for(unsigned j=0;j<sizeof surface_x/sizeof surface_x[0];j++){
                     const GLfloat fixed_surface[16]={0,0,0,surface_x[j], 0,0,0,2.f, 0,0,0,0, 0,0,0,1};
                     LiveConsumer edge={0};
                     glClear(GL_COLOR_BUFFER_BIT);area_scope=1;
@@ -313,35 +309,14 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
                     glDrawArrays(GL_TRIANGLE_STRIP,0,4);
                     area_depth_after(&edge);live_consumer_after(&edge);area_scope=0;
                     glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);
-                    assert(j<3?right[0]<5:right[0]>245);
+                    assert(j==0?right[0]<5:right[0]>245);
                 }
             }
-            /* Same shader, same mask and same surface: change the integer
-               radius on successive draws without recompiling or recapturing. */
-            const int tuning[]={0,8,25,0};
-            const GLfloat tune_surface[16]={0,0,0,.20f, 0,0,0,2.f, 0,0,0,0, 0,0,0,1};
-            for(unsigned k=0;k<sizeof tuning/sizeof tuning[0];k++){
-                edge_radius_cm=tuning[k];
-                LiveConsumer edge={0};
-                glClear(GL_COLOR_BUFFER_BIT);area_scope=1;
-                live_consumer_before(&edge,true);area_depth_before(&edge);
-                assert(edge.changed&&edge.map&&edge.area_depth);
-                GLint uploaded=-1;
-                lGetUniformiv(projected_area,lGetUniformLocation(projected_area,"rakeAreaEdgeCm"),&uploaded);
-                assert(uploaded==tuning[k]);
-                lUniformMatrix4fv(lGetUniformLocation(projected_area,"rakeWorldFromClip"),1,GL_FALSE,tune_surface);
-                glDrawArrays(GL_TRIANGLE_STRIP,0,4);
-                area_depth_after(&edge);live_consumer_after(&edge);area_scope=0;
-                glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);
-                assert(tuning[k]==25?right[0]<5:right[0]>245);
-            }
-            edge_radius_cm=EDGE_RADIUS_DEFAULT_CM;
-            puts("PASS live grenade radius adjustment: 0, 8, 25 and 0 cm on successive draws");
             lBindBuffer(0x8a11,ubo);update(0x8a11,0,16,sizes[0]);lBindBuffer(0x8a11,0);
             live_map_transforms_reset();
-            puts("PASS grenade world-space edge: concealed, 20 cm, 23 cm and 30 cm surface offsets on two map scales");
+            puts("PASS grenade world-space edge: concealed and adjacent discovered surfaces without expansion on two map scales");
             area_depth_reset(); /* Missing producer must restore the plane fallback. */
-            lUniform2f(floor_loc,.23f,0.f);glClear(GL_COLOR_BUFFER_BIT);
+            lUniform2f(floor_loc,.5f,0.f);glClear(GL_COLOR_BUFFER_BIT);
             area_scope=1;draw(false,1);area_scope=0;
             glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);assert(right[0]>245);
             free(pixels);lBindBuffer(0x88ec,(GLuint)old_unpack);
@@ -766,36 +741,20 @@ int main(int argc,char **argv){
     puts("PASS optional timestamp profiler: unavailable results never read, completed results consumed, abandoned samples discarded, no queries when disabled");
     map_native_fixture_regression();
     map_regression(patched,width,height,&probe_api);
-    /* Manual depth reader must not alter either framebuffer, texture, pixel
-       pack state or the native texture's contents. Use a known R32F image. */
+    /* Production native depth texture lookup preserves texture binding. */
     {
-        GLuint image=0;GLint old_tex=0,old_unpack=0,old_read=0,old_draw=0,old_pack=0,old_buffer=0,old_swap=0;
+        GLuint image=0;GLint old_tex=0,old_unpack=0;
         glGetIntegerv(GL_TEXTURE_BINDING_2D,&old_tex);glGetIntegerv(0x88ef,&old_unpack);
-        glGetIntegerv(L_READ_BINDING,&old_read);glGetIntegerv(L_DRAW_BINDING,&old_draw);
-        glGetIntegerv(GL_READ_BUFFER,&old_buffer);glGetIntegerv(0x88ed,&old_pack);glGetIntegerv(GL_PACK_SWAP_BYTES,&old_swap);
         glGenTextures(1,&image);glBindTexture(GL_TEXTURE_2D,image);lBindBuffer(0x88ec,0);
         const GLfloat samples[]={.125f,.25f,.5f,.75f};
         glTexImage2D(GL_TEXTURE_2D,0,0x822e,2,2,0,GL_RED,GL_FLOAT,samples);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
         glBindTexture(GL_TEXTURE_2D,(GLuint)old_tex);lBindBuffer(0x88ec,(GLuint)old_unpack);
-        TraceDepthTexture info=trace_depth_info(image);
+        NativeDepthTexture info=native_depth_info(image);
         assert(info.id==image&&info.width==2&&info.height==2&&info.format==0x822e&&info.red_type==GL_FLOAT);
-        assert(trace_depth_coord(0.,2)==0&&trace_depth_coord(.75,2)==1&&trace_depth_coord(1.,2)==1&&trace_depth_coord(-1.,2)==-1);
-        GLenum status=0;GLfloat value=-1.f;
-        assert(trace_depth_sample(info,1,1,&value,&status)&&status==0x8cd5&&fabsf(value-.75f)<1e-6f);
-        assert(trace_depth_sample(info,0,0,&value,&status)&&fabsf(value-.125f)<1e-6f);
-        assert(!trace_depth_sample(info,2,0,&value,&status));
-        GLfloat rect[4]={0};assert(trace_depth_rect(info,0,0,2,2,rect,&status));
-        for(int j=0;j<4;j++)assert(fabsf(rect[j]-samples[j])<1e-6f);
-        assert(!trace_depth_rect(info,0,0,18,1,rect,&status));
-        GLint state=0;glGetIntegerv(L_READ_BINDING,&state);assert(state==old_read);
-        glGetIntegerv(L_DRAW_BINDING,&state);assert(state==old_draw);
-        glGetIntegerv(GL_READ_BUFFER,&state);assert(state==old_buffer);
-        glGetIntegerv(GL_TEXTURE_BINDING_2D,&state);assert(state==old_tex);
-        glGetIntegerv(0x88ed,&state);assert(state==old_pack);
-        glGetIntegerv(GL_PACK_SWAP_BYTES,&state);assert(state==old_swap);
+        GLint bound=0;glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);assert(bound==old_tex);
         glDeleteTextures(1,&image);assert(glGetError()==GL_NO_ERROR);
-        puts("PASS manual native depth texture probe: one-texel float sample, bounds and GL state restored");
+        puts("PASS native depth texture metadata and restored texture binding");
     }
     free(reference);free(actual);free(reference_stencil);free(actual_stencil);free(reference_depth);free(actual_depth);
     wglMakeCurrent(NULL,NULL);wglDeleteContext(ctx);ReleaseDC(window,dc);DestroyWindow(window);puts("No game launched or controlled.");return 0;

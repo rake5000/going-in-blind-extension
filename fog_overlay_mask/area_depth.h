@@ -1,6 +1,38 @@
 #pragma once
 /* Native linear depth producer -> scoped grenade consumer. No AA-mode
    assumptions, no texture allocation/copy/readback in ordinary frames. */
+typedef struct {GLuint id;GLint width,height,format,red_type,compare;} NativeDepthTexture;
+static NativeDepthTexture native_depth_info(GLuint id){
+    NativeDepthTexture t={0};
+    if(!id||!glIsTexture(id))return t;
+    /* Only names obtained from a native sampler2D binding reach here. */
+    GLint prior=0;glGetIntegerv(GL_TEXTURE_BINDING_2D,&prior);
+    glBindTexture(GL_TEXTURE_2D,id);
+    GLint bound=0;glGetIntegerv(GL_TEXTURE_BINDING_2D,&bound);
+    if((GLuint)bound!=id)return t;
+    t.id=id;
+    glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_WIDTH,&t.width);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_HEIGHT,&t.height);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D,0,GL_TEXTURE_INTERNAL_FORMAT,&t.format);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D,0,0x8c10,&t.red_type); /* RED_TYPE */
+    glGetTexParameteriv(GL_TEXTURE_2D,0x884c,&t.compare); /* COMPARE_MODE */
+    glBindTexture(GL_TEXTURE_2D,(GLuint)prior);
+    return t;
+}
+static bool native_depth_fragment(GLuint program,const char *path){
+    uintptr_t manager=0,table=0;uint32_t count=0;
+    if(!batch_shader_manager_global||!batch_shader_read(batch_shader_manager_global,&manager,sizeof manager)||!manager||
+       !batch_shader_read((const void*)(manager+0x20040),&table,sizeof table)||!table||
+       !batch_shader_read((const void*)(manager+0x20048),&count,sizeof count)||count>4096)return false;
+    for(uint32_t i=0;i<count;i++){
+        if(strcmp(batch_shader_records[i].fragment,path))continue;
+        uintptr_t obj=0;GLuint id=0;
+        if(batch_shader_read((const void*)(table+(uintptr_t)i*sizeof obj),&obj,sizeof obj)&&obj&&
+           batch_shader_read((const void*)obj,&id,sizeof id)&&id==program)return true;
+    }
+    return false;
+}
+
 static struct {
     HGLRC context;
     GLuint texture,producer;
@@ -33,7 +65,7 @@ static void area_depth_producer(void){
     lGetFramebufferAttachmentParameteriv(L_DRAW,(GLenum)buffer,0x8cd1,&object);
     lGetFramebufferAttachmentParameteriv(L_DRAW,(GLenum)buffer,0x8cd2,&level);
     if(!object||level!=0)return;
-    TraceDepthTexture t=trace_depth_info((GLuint)object);
+    NativeDepthTexture t=native_depth_info((GLuint)object);
     if(t.id!=(GLuint)object||t.width!=view[2]||t.height!=view[3]||t.compare!=GL_NONE||
        (t.red_type!=GL_FLOAT&&t.red_type!=0x8c17))return;
     area_depth.context=live.context;area_depth.texture=t.id;area_depth.producer=(GLuint)fb;
@@ -74,8 +106,6 @@ static void area_depth_before(LiveConsumer *s){
     lBindSampler(21,0);glBindTexture(GL_TEXTURE_2D,area_depth.texture);
     lActiveTexture((GLenum)active);
     lUniform1i(sampler,21);lUniform2f(clip,area_depth.clip[0],area_depth.clip[1]);
-    GLint edge=live_location(p,U_AREA_EDGE_CM);
-    if(edge>=0)lUniform1i(edge,edge_radius_clamp(edge_radius_cm));
     lUniform1i(flag,1);s->depth_flag=flag;s->area_depth=true;
     if(area_depth_reports<2&&api){
         area_depth_reports++;

@@ -44,24 +44,6 @@ static DK2ML_Status create(void *p,DK2ML_PreFn pre,DK2ML_PostFn post,void *u){(v
 static DK2ML_Status enable(void *p){if(in_shader_event){assert(p==shader_source_target);shader_enables++;}return DK2ML_OK;}
 static DK2ML_Status option(const DK2ML_Option *o){assert(o->type==DK2ML_OPTION_BOOL&&!strcmp(o->label,"Enable Going In Blind Extension"));saved_option=*o;options++;return DK2ML_OK;}
 int main(void){
-    /* All eight stencil bits, unavailable and texture ID survive independently. */
-    for(int s=-1;s<=255;s++){
-        uint64_t packed=trace_pack_texture_stencil(0xfedcba98u,s);
-        assert((GLuint)packed==0xfedcba98u&&trace_unpack_stencil(packed)==s);
-    }
-    puts("PASS manual stencil trace scratch encoding");
-    assert(edge_radius_cm==25&&edge_radius_clamp(-1)==0&&edge_radius_clamp(0)==0&&edge_radius_clamp(17)==17&&edge_radius_clamp(50)==50&&edge_radius_clamp(51)==50);
-    puts("PASS live grenade radius default and centimeter bounds");
-    {
-        const GLfloat inverse[16]={2,0,0,1, 0,3,0,-2, 0,0,4,.5f, 0,0,0,2};
-        double world[3]={0};
-        assert(trace_surface_world(inverse,.25,-.5,.75,world));
-        assert(fabs(world[0]-.75)<1e-9&&fabs(world[1]+1.75)<1e-9&&fabs(world[2]-1.75)<1e-9);
-        assert(!trace_surface_world((const GLfloat[16]){0},0,0,0,world));
-        assert(fabs(trace_surface_mix(0.,1.,.5,.25,.5,.5)-.4375)<1e-9);
-        assert(trace_surface_clamp(-1,8)==0&&trace_surface_clamp(8,8)==7);
-        puts("PASS manual surface reconstruction, bilinear lookup and edge clamp");
-    }
     assert(FOM_DIRECT_MODE&&FOM_FAST_ROOF);assert(perf_begin(P_ROOF)==-1&&perf_cpu_begin()==0);
     CreateDirectoryW(config_dir(),NULL);const wchar_t *path=L"offline-release-config\\settings.ini";
     assert(WritePrivateProfileStringW(L"Performance",L"DirectRoofMask",L"0",path));assert(WritePrivateProfileStringW(L"Performance",L"FastWallMask",L"0",path));assert(WritePrivateProfileStringW(L"Performance",L"RecordTimings",L"1",path));assert(WritePrivateProfileStringW(L"Module",L"Enabled",L"0",path));
