@@ -29,3 +29,33 @@ static void batch_shader_request_post(DK2ML_Regs *r,void *u){
     snprintf(batch_shader_records[handle].fragment,sizeof batch_shader_records[handle].fragment,"%.159s",frag?frag:"");
     batch_shader_records[handle].flags=r->scratch[3];
 }
+
+/* The 115 RequestShader receiver is the manager; the return handle and
+   table/count fields are independently checked before recording it. Do not
+   derive a global from the obsolete 114-B volumetric instruction delta. */
+static uintptr_t request_manager_115;
+static void batch_shader_request115_post(DK2ML_Regs *r,void *u){
+    uintptr_t manager=(uintptr_t)r->scratch[0],table=0,obj=0;
+    uint32_t count=0,handle=(uint32_t)r->rax;GLuint program=0;
+    if(!manager||!batch_shader_read((const void*)(manager+0x20040),&table,sizeof table)||!table||
+       !batch_shader_read((const void*)(manager+0x20048),&count,sizeof count)||count>4096||handle>=count||
+       !batch_shader_read((const void*)(table+(uintptr_t)handle*sizeof obj),&obj,sizeof obj)||!obj||
+       !batch_shader_read((const void*)obj,&program,sizeof program)||!program)return;
+    if(request_manager_115!=manager){
+        memset(batch_shader_records,0,sizeof batch_shader_records);request_manager_115=manager;
+    }
+    batch_shader_request_post(r,u);
+}
+static bool batch_shader_program_matches(GLuint program){
+    uintptr_t manager=0,table=0;uint32_t count=0;
+    if(!batch_shader_manager_global||!batch_shader_read(batch_shader_manager_global,&manager,sizeof manager)||!manager||
+       !batch_shader_read((const void*)(manager+0x20040),&table,sizeof table)||!table||
+       !batch_shader_read((const void*)(manager+0x20048),&count,sizeof count)||count>4096)return false;
+    for(uint32_t i=0;i<count;i++){
+        if(!batch_shader_matches((uint16_t)i))continue;
+        uintptr_t obj=0;GLuint id=0;
+        if(batch_shader_read((const void*)(table+(uintptr_t)i*sizeof obj),&obj,sizeof obj)&&obj&&
+           batch_shader_read((const void*)obj,&id,sizeof id)&&id==program)return true;
+    }
+    return false;
+}

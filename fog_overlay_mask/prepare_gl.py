@@ -22,35 +22,74 @@ def load_name(va):
  code=image_bytes(va,7);assert code[:3] in [b'\x4c\x8d\x05',b'\x48\x8d\x15']
  address=va+7+struct.unpack_from('<i',code,3)[0]
  return image_bytes(address,160).split(b'\0')[0].decode()
-for fragment, vertex, request, field in (
-    (0x1401414d2,0x1401414df,0x140141528,0x8bc),
-    (0x140148142,0x14014814f,0x140148198,0x904),
-    (0x140148262,0x14014826f,0x1401482b8,0x908),
-    (0x140140132,0x14014013f,0x140140188,0x908),
-):
-    if image_bytes(fragment,3)!=b'\x4c\x8d\x05' or image_bytes(vertex,3)!=b'\x48\x8d\x15':
-        continue
-    native_fragment=load_name(fragment)
-    native_vertex=load_name(vertex)
-    if (native_vertex,native_fragment)==('data/shaders/path.vert','data/shaders/downscaleUI.frag'):
-        break
+# 115's initialization is optimized differently. Derive the unique native
+# shader request from the exact executable instead of reusing 114 addresses.
+def native_path_pair_115():
+ assert hashlib.sha256(exe).hexdigest()=='1c9fda2b94e75838c8908f41ab955d4254af4b765e618527c7e584b7fd1180f8'
+ assert struct.unpack_from('<I',exe,pe+24+56)[0]==0x155d000
+ target=0x1401cb680
+ field=0x908
+ refs={b'\x4c\x8d\x05':[],b'\x48\x8d\x15':[]}
+ for i,(vs,rva,size,raw) in enumerate(sections):
+  if not struct.unpack_from('<I',exe,section+40*i+36)[0]&0x20000000:continue
+  code=exe[raw:raw+size]
+  for op,expected in ((b'\x4c\x8d\x05','data/shaders/downscaleUI.frag'),(b'\x48\x8d\x15','data/shaders/path.vert')):
+   at=code.find(op)
+   while at>=0 and at+7<=len(code):
+    va=0x140000000+rva+at
+    try:
+     if load_name(va)==expected:refs[op].append(va)
+    except (ValueError,UnicodeDecodeError,struct.error):pass
+    at=code.find(op,at+1)
+ candidates=set()
+ for frag in refs[b'\x4c\x8d\x05']:
+  for vert in refs[b'\x48\x8d\x15']:
+   if abs(frag-vert)>128:continue
+   first=max(frag,vert)+7
+   for request in range(first,first+128):
+    call=image_bytes(request,5)
+    if len(call)!=5 or call[0]!=0xe8 or request+5+struct.unpack_from('<i',call,1)[0]!=target:continue
+    store=image_bytes(request+5,12)
+    # MOV [renderer + disp32], EAX, with optional extended base register.
+    if any(store[j]==0x89 and store[j+1]&0xf8==0x80 and store[j+1]&7!=4 and
+           store[j+2:j+6]==struct.pack('<I',field) for j in range(len(store)-5)):
+     candidates.add(request)
+ if len(candidates)!=1:
+  raise ValueError(f'115 native grenade trajectory shader pair/store not uniquely verified: {sorted(hex(c) for c in candidates)}')
+ return 'data/shaders/path.vert','data/shaders/downscaleUI.frag',candidates.pop(),field
+
+if struct.unpack_from('<I',exe,pe+8)[0]==0x6b212e63:
+ native_vertex,native_fragment,request,field=native_path_pair_115()
 else:
-    raise ValueError('Could not verify the native grenade trajectory shader pair')
-if request in (0x1401482b8,0x140140188):
-    timestamp,image_size,sha,request_target=(
-        (0x6b0f18c3,0x14c6000,'4b453c079e52102fd4598de86855b374d290059bd30b82a8e7f73168df518e40',0x1401bda60)
-        if request==0x1401482b8 else
-        (0x6b0fe9fc,0x14a5000,'9847f612b2ccd97f98a0d8dcddfdbae53e23bc24ad6531db8c5e56b8b0a93b90',0x1401b21b0))
-    assert struct.unpack_from('<I',exe,pe+8)[0]==timestamp
-    assert struct.unpack_from('<I',exe,pe+24+56)[0]==image_size
-    assert hashlib.sha256(exe).hexdigest()==sha
-    assert request+5+struct.unpack('<i',image_bytes(request+1,4))[0]==request_target
-assert image_bytes(request,1)==b'\xe8'
-store=image_bytes(request+5,8)
-if request in (0x1401482b8,0x140140188) and store[:6]!=b'\x89\x86'+struct.pack('<I',field):
-    raise ValueError('1.14 grenade trajectory shader store mismatch')
-if b'\x89' not in store or struct.pack('<I',field) not in store:
-    raise ValueError('Could not verify the grenade trajectory shader field')
+ for fragment, vertex, request, field in (
+     (0x1401414d2,0x1401414df,0x140141528,0x8bc),
+     (0x140148142,0x14014814f,0x140148198,0x904),
+     (0x140148262,0x14014826f,0x1401482b8,0x908),
+     (0x140140132,0x14014013f,0x140140188,0x908),
+ ):
+     if image_bytes(fragment,3)!=b'\x4c\x8d\x05' or image_bytes(vertex,3)!=b'\x48\x8d\x15':
+         continue
+     native_fragment=load_name(fragment)
+     native_vertex=load_name(vertex)
+     if (native_vertex,native_fragment)==('data/shaders/path.vert','data/shaders/downscaleUI.frag'):
+         break
+ else:
+     raise ValueError('Could not verify the native grenade trajectory shader pair')
+ if request in (0x1401482b8,0x140140188):
+     timestamp,image_size,sha,request_target=(
+         (0x6b0f18c3,0x14c6000,'4b453c079e52102fd4598de86855b374d290059bd30b82a8e7f73168df518e40',0x1401bda60)
+         if request==0x1401482b8 else
+         (0x6b0fe9fc,0x14a5000,'9847f612b2ccd97f98a0d8dcddfdbae53e23bc24ad6531db8c5e56b8b0a93b90',0x1401b21b0))
+     assert struct.unpack_from('<I',exe,pe+8)[0]==timestamp
+     assert struct.unpack_from('<I',exe,pe+24+56)[0]==image_size
+     assert hashlib.sha256(exe).hexdigest()==sha
+     assert request+5+struct.unpack('<i',image_bytes(request+1,4))[0]==request_target
+ assert image_bytes(request,1)==b'\xe8'
+ store=image_bytes(request+5,8)
+ if request in (0x1401482b8,0x140140188) and store[:6]!=b'\x89\x86'+struct.pack('<I',field):
+     raise ValueError('1.14 grenade trajectory shader store mismatch')
+ if b'\x89' not in store or struct.pack('<I',field) not in store:
+     raise ValueError('Could not verify the grenade trajectory shader field')
 (root/'native-path-pair.json').write_text(json.dumps({'vertex':native_vertex,'fragment':native_fragment,'shaderField':f'GameRenderer+{field:#x}','requestCall':hex(request),'exeSHA256':hashlib.sha256(exe).hexdigest()},indent=2)+'\n')
 records={}
 def expand(text):

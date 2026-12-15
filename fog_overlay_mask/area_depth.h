@@ -16,7 +16,7 @@ static bool area_depth_conversion(const GLfloat v[4]){
         fabsf(v[3]-(v[1]-v[0]))<1e-3f;
 }
 static void area_depth_producer(void){
-    if(!enable_setting.value||!separate_guarded_paths||!blend_scope||area_depth.ready||
+    if(!enable_setting.value||!map_space_renderer()||!blend_scope||area_depth.ready||
        !live.loaded||live.context!=wglGetCurrentContext())return;
     GLint current=0;glGetIntegerv(0x8b8d,&current);if(!current)return;
     GLuint p=(GLuint)current;

@@ -35,7 +35,7 @@ static void *resolve(const char *name){
     return renderer_code;
 }
 static int32_t field(const char *type,const char *name){
-    if(!strcmp(type,"GameRenderer")&&!strcmp(name,"m_grenadePathTexture"))return bad_texture_offset?-1:(version==114?0x924:(version==113?0x920:0x8d8));
+    if(!strcmp(type,"GameRenderer")&&!strcmp(name,"m_grenadePathTexture"))return bad_texture_offset?-1:(version>=114?0x924:(version==113?0x920:0x8d8));
     if(!strcmp(type,"Texture")&&!strcmp(name,"id"))return 0;
     if(!strcmp(type,"sShaderProgram")&&!strcmp(name,"inModelMatrix"))return 0x10;
     return -1;
@@ -259,7 +259,40 @@ int main(void){
     version=115;
     options=draw_hooks=0;
     assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0);
-    puts("PASS 114 renderer guards: reject wrong texture offset, call context, target and unsupported version before hooking");
+    puts("PASS renderer guards: reject wrong texture offset, call context, target and unreviewed 115 executable before hooking");
+    {
+    /* Exact 115 caller classification; the Camera final quad and ordinary
+       sound draw callers do not become trajectory/ring candidates. */
+    modern_115=true;native115_base=0x140000000ull;
+    assert(direct115_kind(native115_base+0x185667)==1&&direct115_kind(native115_base+0x185674)==1);
+    assert(direct115_kind(native115_base+0x16e1f1)==2&&direct115_kind(native115_base+0x16e1fe)==2);
+    assert(!direct115_kind(native115_base+0x15aec9)&&!direct115_kind(native115_base+0x185668));
+    unsigned char program[784]={0},inner_program[784]={0};
+    const char *vertex_name="data/shaders/unified.vert",*fragment_name="data/shaders/area_highlight.frag";
+    memcpy(program+0x2e0,&vertex_name,sizeof vertex_name);memcpy(program+0x2f8,&fragment_name,sizeof fragment_name);
+    DK2ML_Regs outer={0},inner={0};outer.rcx=(uintptr_t)program;inner.rcx=(uintptr_t)inner_program;
+    build115_pre(&outer,NULL);build115_pre(&inner,NULL);assert(build115_program==(uintptr_t)inner_program);
+    build115_post(&inner,NULL);assert(build115_program==(uintptr_t)program);
+    assert(shader115_kind(native115_base+0x1c902f,(uintptr_t)program)==7);
+    assert(shader115_kind(native115_base+0x1c9250,(uintptr_t)program)==2);
+    assert(shader115_kind(native115_base+0x1c9251,(uintptr_t)program)<0);
+    char *source=calloc(1,65536);assert(source);int length=0;
+    uint64_t stack[]={native115_base+0x1c9250};
+    DK2ML_Regs append={0};append.rcx=(uintptr_t)source;append.rdx=(uintptr_t)&length;append.stack=stack;append.r8=1;
+    append115_pre(&append,NULL);assert(append.scratch[0]==3);
+    const char *fixture="#version 140\nout vec4 outFragColor0;\nvoid main(){outFragColor0=vec4(1.0);}\n";
+    length=(int)strlen(fixture);memcpy(source,fixture,(size_t)length);append.rax=0;
+    append115_post(&append,NULL);assert(length>(int)strlen(fixture)&&strstr(source,"RAKE_LIVE_AREA_V1")&&append.rax==0);
+    int patched_length=length;append115_post(&append,NULL);assert(length==patched_length);
+    stack[0]=native115_base+0x1c9251;append115_pre(&append,NULL);assert(!append.scratch[0]);
+    stack[0]=native115_base+0x1c9250;length=0;append115_pre(&append,NULL);length=65536;
+    append115_post(&append,NULL);assert(length==65536);
+    length=0;append115_pre(&append,NULL);memcpy(source,"#version 140",12);length=12;
+    append115_post(&append,NULL);assert(length==12);
+    build115_post(&outer,NULL);assert(!build115_program);free(source);
+    modern_115=false;native115_base=0;
+    puts("PASS 115 draw caller and nested shader Build/append contracts, length pointer, recursion, duplicate, overflow and incomplete source");
+    }
     WritePrivateProfileStringW(NULL,NULL,NULL,path);DeleteFileW(path);RemoveDirectoryW(config_dir());
     puts("PASS shipping configuration: only master setting, persisted enable/disable, old performance settings ignored, roof/fast paths built in, no live profiler");return 0;
 }

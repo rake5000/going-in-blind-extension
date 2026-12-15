@@ -82,7 +82,7 @@ static void wall_capture(void *shader){
        map uniform block is unavailable, preserve the old screen route. */
     GLint map_uniform=live_location((GLuint)program,U_MAP_CAPTURE),map_binding=-1,buffer=0;
     GLuint block;
-    bool map=live.direct_mode&&separate_guarded_paths&&map_uniform>=0&&
+    bool map=live.direct_mode&&map_space_renderer()&&map_uniform>=0&&
         live_map_binding((GLuint)program,&block,&map_binding);
     if(map){lGetIntegeri_v(0x8a28,(GLuint)map_binding,&buffer);map=buffer!=0;}
     if(live.direct_mode&&!roof_direct_prepare(map))return;
