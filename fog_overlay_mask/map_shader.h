@@ -58,10 +58,27 @@ static int patch_map_fragment(char *text,size_t length,size_t capacity){
         "    return texture(maskTex, uv).r;\n"
         "}\n";
     const char *area_helper=floor_area?
-        "\n// RAKE_MAP_AREA_PLANE_V1\n// RAKE_MAP_AREA_DEPTH_V1\n"
+        "\n// RAKE_MAP_AREA_PLANE_V1\n// RAKE_MAP_AREA_DEPTH_V1\n// RAKE_MAP_AREA_EDGE_V1\n"
         "uniform int rakeAreaDepthEnabled;\n"
         "uniform sampler2D rakeAreaDepth;\n"
         "uniform vec2 rakeAreaDepthClip;\n"
+        /* Dilate the lookup by one mask texel in all directions, without
+           reallocating the mask or changing the other overlay consumers.
+           Keep the native soft concealment values and clamp-to-edge policy. */
+        "float rakeAreaEdgeHide(sampler2D maskTex, vec2 uv) {\n"
+        "    if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) return 0.0;\n"
+        "    float h = texture(maskTex, uv).r;\n"
+        "    if (h >= 1.0) return h;\n"
+        "    h = max(h, textureOffset(maskTex, uv, ivec2(-1,-1)).r);\n"
+        "    h = max(h, textureOffset(maskTex, uv, ivec2( 0,-1)).r);\n"
+        "    h = max(h, textureOffset(maskTex, uv, ivec2( 1,-1)).r);\n"
+        "    h = max(h, textureOffset(maskTex, uv, ivec2(-1, 0)).r);\n"
+        "    h = max(h, textureOffset(maskTex, uv, ivec2( 1, 0)).r);\n"
+        "    h = max(h, textureOffset(maskTex, uv, ivec2(-1, 1)).r);\n"
+        "    h = max(h, textureOffset(maskTex, uv, ivec2( 0, 1)).r);\n"
+        "    h = max(h, textureOffset(maskTex, uv, ivec2( 1, 1)).r);\n"
+        "    return h;\n"
+        "}\n"
         "float rakeMapHideArea(sampler2D maskTex, vec2 uv) {\n"
         "    if (rakeMapSpace == 0) return texelFetch(maskTex, ivec2(gl_FragCoord.xy), 0).r;\n"
         /* Invert the native eye-to-far linearization directly to clip Z:
@@ -74,7 +91,7 @@ static int patch_map_fragment(char *text,size_t length,size_t capacity){
         "            vec4 ws = vec4(gl_FragCoord.xy * rakeMapInvViewport * 2.0 - 1.0, z, 1.0) * rakeWorldFromClip;\n"
         "            if (abs(ws.w) > 1e-8) {\n"
         "                vec2 surface = ws.xz / ws.w * inMapSize.zw + 0.5;\n"
-        "                if (!any(isnan(surface)) && !any(isinf(surface))) uv = surface;\n"
+        "                if (!any(isnan(surface)) && !any(isinf(surface))) return rakeAreaEdgeHide(maskTex, surface);\n"
         "            }\n"
         "        }\n"
         "    }\n"

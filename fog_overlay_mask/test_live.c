@@ -291,6 +291,37 @@ static void map_regression(const char *roof_fragment,int width,int height,const 
                 lActiveTexture((GLenum)after_active);
                 assert(flag==0&&tex21==prior_tex21&&sampler21==prior_sampler21&&after_active==active);
             }
+            /* Isolate the exact one-texel expansion using a small linear
+               mask with one concealed texel. Override only the fixture's
+               inverse matrix to choose known reconstructed surface UVs. */
+            GLuint original_mask=live_primary_mask,edge_mask=0;
+            unsigned char texels[64]={0};texels[3+3*8]=255;
+            GLint unpack_align=0;glGetIntegerv(GL_UNPACK_ALIGNMENT,&unpack_align);glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+            glGenTextures(1,&edge_mask);glBindTexture(GL_TEXTURE_2D,edge_mask);
+            glTexImage2D(GL_TEXTURE_2D,0,0x8229,8,8,0,GL_RED,GL_UNSIGNED_BYTE,texels);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,0x812f);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,0x812f);
+            glBindTexture(GL_TEXTURE_2D,(GLuint)original_tex);glPixelStorei(GL_UNPACK_ALIGNMENT,unpack_align);
+            live_primary_mask=edge_mask;
+            const int coords[][2]={{3,3},{4,3},{4,4},{2,2},{5,5},{6,3}};
+            for(unsigned k=0;k<sizeof coords/sizeof coords[0];k++){
+                float sx=2.f*(coords[k][0]+.5f)/8.f-1.f,sz=2.f*(coords[k][1]+.5f)/8.f-1.f;
+                const GLfloat exact_surface[16]={0,0,0,sx, 0,0,0,0, 0,0,0,sz, 0,0,0,1};
+                LiveConsumer edge={0};
+                glClear(GL_COLOR_BUFFER_BIT);area_scope=1;
+                live_consumer_before(&edge,true);area_depth_before(&edge);
+                assert(edge.changed&&edge.map&&edge.area_depth);
+                lUniformMatrix4fv(lGetUniformLocation(projected_area,"rakeWorldFromClip"),1,GL_FALSE,exact_surface);
+                glDrawArrays(GL_TRIANGLE_STRIP,0,4);
+                area_depth_after(&edge);live_consumer_after(&edge);area_scope=0;
+                glReadPixels(width*5/8,height/2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,right);
+                assert(k<4?right[0]<5:right[0]>245);
+            }
+            live_primary_mask=original_mask;glDeleteTextures(1,&edge_mask);
+            live_map_transforms_reset();
+            puts("PASS grenade surface mask edge: one-texel axial and diagonal expansion, distant revealed texels unchanged");
             area_depth_reset(); /* Missing producer must restore the plane fallback. */
             lUniform2f(floor_loc,.5f,0.f);glClear(GL_COLOR_BUFFER_BIT);
             area_scope=1;draw(false,1);area_scope=0;
