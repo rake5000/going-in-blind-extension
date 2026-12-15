@@ -1,6 +1,6 @@
 #pragma once
-/* Manual scene-surface / map coverage comparison. The normal renderer
-   remains the validated 0.9.32 path; these reads only run on Ctrl+Alt+F9. */
+/* Manual scene-surface / map and native-height roof coverage comparison.
+   These reads only run on Ctrl+Alt+F9. */
 static bool trace_surface_world(const GLfloat inverse[16],double ndcx,double ndcy,double clipz,double out[3]){
     double in[4]={ndcx,ndcy,clipz,1.0},ws[4]={0};
     for(int c=0;c<4;c++)for(int r=0;r<4;r++)ws[c]+=in[r]*inverse[c*4+r];
@@ -36,10 +36,11 @@ static int trace_surface_clamp(int n,int size){return n<0?0:(n>=size?size-1:n);}
 static double trace_surface_mix(double a,double b,double c,double d,double x,double y){
     return (a+(b-a)*x)*(1.-y)+(c+(d-c)*x)*y;
 }
-static void trace_surface_mask(TraceDepthTexture t,double u,double v){
+static double trace_surface_mask(TraceDepthTexture t,double u,double v){
     if(!t.id||t.width<=0||t.height<=0||!isfinite(u)||!isfinite(v)||
        u<0.||u>=1.||v<0.||v>=1.){
-        api->Log("GIB SURFACE mask unavailable/outside: id=%u uv=%.9g,%.9g",t.id,u,v);return;
+        api->Log("GIB SURFACE mask unavailable/outside: id=%u uv=%.9g,%.9g",t.id,u,v);
+        return isfinite(u)&&isfinite(v)&&(u<0.||u>=1.||v<0.||v>=1.)?0.:-1.;
     }
     const int radius=8;
     double sx=u*t.width-.5,sy=v*t.height-.5;
@@ -49,7 +50,7 @@ static void trace_surface_mask(TraceDepthTexture t,double u,double v){
     int w=x1-x0+1,h=y1-y0+1;
     GLfloat grid[17*17]={0};GLenum status=0;
     if(!trace_depth_rect(t,x0,y0,w,h,grid,&status)){
-        api->Log("GIB SURFACE mask read unavailable: id=%u status=0x%x",t.id,(unsigned)status);return;
+        api->Log("GIB SURFACE mask read unavailable: id=%u status=0x%x",t.id,(unsigned)status);return -1.;
     }
     int a=trace_surface_clamp((int)floor(sx),t.width)-x0,b=trace_surface_clamp((int)floor(sx)+1,t.width)-x0;
     int c=trace_surface_clamp((int)floor(sy),t.height)-y0,d=trace_surface_clamp((int)floor(sy)+1,t.height)-y0;
@@ -68,6 +69,44 @@ static void trace_surface_mask(TraceDepthTexture t,double u,double v){
         for(int i=0;i<w;i++){double f=grid[j*w+i];unsigned q=isfinite(f)?(unsigned)(fmin(1.,fmax(0.,f))*255.+.5):0;row[2*i]=hex[q>>4];row[2*i+1]=hex[q&15];}
         row[2*w]=0;api->Log("GIB SURFACE mask-row y=%d x=%d values=%s",y0+j,x0,row);
     }
+    return linear;
+}
+/* Mirror the area fragment's world-distance comparison using the actual
+   bound RG roof texel. This is a CPU estimate, not GPU branch instrumentation. */
+static double trace_roof_distance(const double scene[3],const double roof[3]){
+    double dx=roof[0]-scene[0],dy=roof[1]-scene[1],dz=roof[2]-scene[2];
+    return sqrt(dx*dx+dy*dy+dz*dz);
+}
+static const char *trace_roof_decision(int enabled,double hide,double coverage,double distance){
+    if(!enabled)return "disabled";
+    if(hide>=1.)return "map-already-concealed";
+    if(coverage<=0.)return "no-roof-concealment";
+    if(hide>=0.&&coverage<=hide)return "no-additional-concealment";
+    if(!isfinite(distance)||distance<0.)return "invalid-reconstruction";
+    if(distance*distance>0.01)return "depth-mismatch";
+    if(hide<0.)return "depth-match-map-unavailable";
+    return "accepted";
+}
+static void trace_surface_roof(const LiveConsumer *s,const GLfloat inverse[16],double ndcx,double ndcy,
+                               int x,int y,const double world[3],double hide){
+    GLuint program=s->map_program;
+    GLint loc=live_location(program,U_AREA_ROOF_ENABLED),enabled=0,unit=-1,sampler=-1;
+    if(loc>=0)lGetUniformiv(program,loc,&enabled);
+    if(!enabled||!s->area_roof){
+        api->Log("GIB ROOF decision=disabled uniform=%d scoped=%d captured=%d texture=%u map-hide=%.7g",
+            enabled,s->area_roof,roof_surface.valid,roof_surface.texture,hide);return;
+    }
+    TraceDepthTexture t=trace_depth_sampler(program,"rakeAreaRoof",&unit,&sampler);
+    GLfloat rg[2];GLenum status=0;
+    if(!trace_roof_sample(t,x,y,rg,&status)){
+        api->Log("GIB ROOF decision=sample-unavailable uniform=%d unit=%d texture=%u size=%dx%d format=0x%x pixel=%d,%d status=0x%x",
+            enabled,unit,t.id,t.width,t.height,(unsigned)t.format,x,y,(unsigned)status);return;
+    }
+    double roof[3]={0},distance=-1.;
+    if(rg[0]>0.f&&trace_surface_world(inverse,ndcx,ndcy,2.*rg[1]-1.,roof))distance=trace_roof_distance(world,roof);
+    const char *decision=trace_roof_decision(enabled,hide,rg[0],distance);
+    api->Log("GIB ROOF texture=%u unit=%d pixel=%d,%d map-hide=%.7g roof-hide=%.7g roof-depth=%.9g roof-world=%.9g,%.9g,%.9g distance-m=%.9g tolerance-m=0.10 decision=%s (CPU estimate; distance=-1 means unavailable)",
+        t.id,unit,x,y,hide,(double)rg[0],(double)rg[1],roof[0],roof[1],roof[2],distance,decision);
 }
 static void trace_surface_draw(const LiveConsumer *s){
     if(!suspicion_trace.active||!area_scope||!s->changed||!s->map||
@@ -110,5 +149,6 @@ static void trace_surface_draw(const LiveConsumer *s){
             (double)hardware,hw[0],hw[1],hw[2],world[0]-hw[0],world[1]-hw[1],world[2]-hw[2],
             (world[0]-hw[0])*map[2]*mask.width,(world[2]-hw[2])*map[3]*mask.height);
     }else api->Log("GIB SURFACE hardware comparison unavailable");
-    trace_surface_mask(mask,u,v);
+    double hide=trace_surface_mask(mask,u,v);
+    trace_surface_roof(s,inverse,ndcx,ndcy,view[0]+x,view[1]+y,world,hide);
 }

@@ -776,6 +776,16 @@ int main(int argc,char **argv){
         GLfloat rect[4]={0};assert(trace_depth_rect(info,0,0,2,2,rect,&status));
         for(int j=0;j<4;j++)assert(fabsf(rect[j]-samples[j])<1e-6f);
         assert(!trace_depth_rect(info,0,0,18,1,rect,&status));
+        /* Both RG32F channels must come from the same exact roof texel. */
+        const GLfloat roof_samples[]={.25f,.125f,.75f,.5f,0.f,.875f,1.f,.625f};
+        glBindTexture(GL_TEXTURE_2D,image);lBindBuffer(0x88ec,0);
+        glTexImage2D(GL_TEXTURE_2D,0,0x8230,2,2,0,0x8227,GL_FLOAT,roof_samples);
+        glBindTexture(GL_TEXTURE_2D,(GLuint)old_tex);lBindBuffer(0x88ec,(GLuint)old_unpack);
+        info=trace_depth_info(image);GLfloat rg[2]={0};
+        assert(info.format==0x8230&&trace_roof_sample(info,1,1,rg,&status));
+        assert(rg[0]==1.f&&rg[1]==.625f);
+        assert(trace_roof_sample(info,0,1,rg,&status)&&rg[0]==0.f&&rg[1]==.875f);
+        assert(!trace_roof_sample(info,2,0,rg,&status));
         GLint state=0;glGetIntegerv(L_READ_BINDING,&state);assert(state==old_read);
         glGetIntegerv(L_DRAW_BINDING,&state);assert(state==old_draw);
         glGetIntegerv(GL_READ_BUFFER,&state);assert(state==old_buffer);
