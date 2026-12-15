@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.29-dev","Rake5000","",114);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.30-dev","Rake5000","",114);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -20,13 +20,13 @@ static bool inlined_paths,separate_guarded_paths,suspicion_supported,batch_suspi
 static _Thread_local bool batch_blend_scope,batch_suspicion_caller;
 static uintptr_t batch_suspicion_return;
 static _Thread_local bool trajectory_caller;
-static uintptr_t trajectory_return,grenade_ring_return,grenade_area_return;
+static uintptr_t trajectory_return,grenade_ring_return;
 static _Thread_local bool grenade_ring_caller;
 static unsigned patched[8],reports,map_reports;
 static GLenum reported_errors[4];
 static int last_failure;
 static int perf_ui=-1;
-static _Thread_local struct {LiveDraw record;LiveConsumer consumer;bool area_stencil;} calls[32];
+static _Thread_local struct {LiveDraw record;LiveConsumer consumer;} calls[32];
 static _Thread_local unsigned call_depth;
 #include "wall_roofs.h"
 #include "batch_shader.h"
@@ -108,27 +108,6 @@ static void batch_suspicion_consumer(LiveConsumer *s){
     if(compatible)live_sample_before(s,true,"rakeBatchSuspicion");
     if(s->changed&&src==GL_ONE)lUniform1i(s->uniform,2);
 }
-/* 114-B candidate: native bit 0x40 distinguishes the concealed wall and
-   floor in the four maintainer traces. Never touch clip-volume construction,
-   shared sound rings, other overlays, or mismatched front/back state. */
-static bool grenade_area_stencil_before(const LiveConsumer *consumer){
-    if(!enable_setting.value||!separate_guarded_paths||!area_scope||!grenade_area_return||
-       trace_vertex_return!=grenade_area_return||!consumer->changed||!consumer->map||
-       !glIsEnabled(GL_STENCIL_TEST))return false;
-    GLint bits=0,func=0,ref=0,mask=0,back_func=0,back_ref=0,back_mask=0;
-    glGetIntegerv(GL_STENCIL_BITS,&bits);
-    if(bits<7)return false;
-    glGetIntegerv(GL_STENCIL_FUNC,&func);glGetIntegerv(GL_STENCIL_REF,&ref);glGetIntegerv(GL_STENCIL_VALUE_MASK,&mask);
-    glGetIntegerv(0x8800,&back_func); /* GL_STENCIL_BACK_FUNC */
-    glGetIntegerv(0x8ca3,&back_ref);  /* GL_STENCIL_BACK_REF */
-    glGetIntegerv(0x8ca4,&back_mask); /* GL_STENCIL_BACK_VALUE_MASK */
-    if(func!=GL_EQUAL||ref!=1||mask!=1||back_func!=GL_EQUAL||back_ref!=1||back_mask!=1)return false;
-    glStencilFunc(GL_EQUAL,1,0x41);
-    return true;
-}
-static void grenade_area_stencil_after(bool changed){
-    if(changed)glStencilFunc(GL_EQUAL,1,1);
-}
 static int draw_pre(DK2ML_Regs *r,void *u){
     (void)u;r->scratch[0]=0;suspicion_trace_draw_pre(r);if(wall_replay)return DK2ML_CALL_ORIGINAL;if(!live.phase&&!fov_scope&&!area_scope&&!suspicion_scope&&!batch_suspicion_caller)return DK2ML_CALL_ORIGINAL;
     if(call_depth>=32){live.valid=false;return DK2ML_CALL_ORIGINAL;}
@@ -137,7 +116,6 @@ static int draw_pre(DK2ML_Regs *r,void *u){
     if(batch_suspicion_caller)batch_suspicion_consumer(&calls[i].consumer);
     else if(fov_scope||area_scope||suspicion_scope)live_consumer_before(&calls[i].consumer,enable_setting.value);
     bool standard=calls[i].consumer.changed;
-    calls[i].area_stencil=grenade_area_stencil_before(&calls[i].consumer);
     bool path_draw=separate_guarded_paths?trajectory_caller:(!inlined_paths||(r->stack&&(uintptr_t)r->stack[0]==trajectory_return));
     // The shared sound shader has an independent opt-in flag; normal sound circles never use it.
     if(!standard&&area_scope&&grenade_ring_caller)live_sample_before(&calls[i].consumer,enable_setting.value,"rakeGrenadeRing");
@@ -145,7 +123,7 @@ static int draw_pre(DK2ML_Regs *r,void *u){
     perf_cpu_add(cpu,P_UI);
     return DK2ML_CALL_ORIGINAL;
 }
-static void draw_post(DK2ML_Regs *r,void *u){(void)u;/* Capture active mask uniforms before restoring the draw. */suspicion_trace_draw_post(r);if(r->scratch[0]){LONGLONG cpu=perf_cpu_begin();unsigned i=(unsigned)r->scratch[0]-1;grenade_area_stencil_after(calls[i].area_stencil);live_consumer_after(&calls[i].consumer);live_draw_after(&calls[i].record);call_depth--;perf_cpu_add(cpu,P_UI);}}
+static void draw_post(DK2ML_Regs *r,void *u){(void)u;/* Capture active mask uniforms before restoring the draw. */suspicion_trace_draw_post(r);if(r->scratch[0]){LONGLONG cpu=perf_cpu_begin();unsigned i=(unsigned)r->scratch[0]-1;live_consumer_after(&calls[i].consumer);live_draw_after(&calls[i].record);call_depth--;perf_cpu_add(cpu,P_UI);}}
 static int ui_pre(DK2ML_Regs *r,void *u){
     suspicion_trace_phase("ui-entry");
     if(inlined_paths)paths_pre(r,u);
@@ -259,7 +237,7 @@ static bool batch_suspicion_contract(const unsigned char *unified,const unsigned
         !memcmp(blend+0x78f-sizeof pass,pass,sizeof pass)&&direct_call(blend+0x78f,batch)&&direct_call(batch+0x47c,draw);
 }
 static bool configure_renderer(uint32_t version){
-    grenade_ring_return=grenade_area_return=0;grenade_ring_caller=false;
+    grenade_ring_return=0;grenade_ring_caller=false;
     trajectory_return=0;trajectory_caller=false;separate_guarded_paths=false;suspicion_supported=false;
     batch_suspicion_return=0;batch_suspicion_supported=false;batch_suspicion_caller=batch_blend_scope=false;
     inlined_paths=version>=113;
@@ -305,14 +283,6 @@ static bool configure_renderer(uint32_t version){
             const unsigned char *ring_call=unified+0x1d225;
             if(direct_call(ring_call,draw))grenade_ring_return=(uintptr_t)(ring_call+5);
             api->Log("GIB grenade ring native guard: %s",grenade_ring_return?"passed":"unsupported; original rings retained");
-            /* Archived 114-B audit: UI 0x14c0df -> RenderAreaHighlights
-               0x159750 -> DrawVertexArray 0x15a2ec (return 0x15a2f1). */
-            const unsigned char *area=api->ResolveSymbol("GameRenderer::RenderAreaHighlights");
-            const unsigned char area_prefix[]={0x48,0x8b,0xc4,0x55,0x41,0x57,0x48,0x8d,0xa8,0xf8,0xfe,0xff,0xff,0x48,0x81,0xec};
-            if(area&&(uintptr_t)area-(uintptr_t)unified==0x1c3d0&&
-               !memcmp(area,area_prefix,sizeof area_prefix)&&direct_call(ui+0xcf,area)&&
-               direct_call(area+0xb9c,draw))grenade_area_return=(uintptr_t)(area+0xba1);
-            api->Log("GIB grenade area stencil native guard: %s",grenade_area_return?"passed (candidate mask 0x41)":"unsupported; native stencil retained");
             // 114-B: dedicated visual-only suspicion renderer, called from UI
             // after the mask is ready and drawing through ActualDrawCall.
             const unsigned char *sus=api->ResolveSymbol("GameRenderer::RenderSuspiciousAreas");
@@ -417,5 +387,5 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
     if(api->Subscribe(DK2ML_EVENT_PLUGINS_LOADED,shader_plugins_loaded,NULL)!=DK2ML_OK)return 1;
     api->Log("GIB batch suspicion masking %s",batch_suspicion_supported?"enabled":"unsupported");
     api->Log("GIB grenade ring masking %s",grenade_ring_return?"enabled":"unsupported");
-    api->Log("Ready 0.9.29-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));return 0;
+    api->Log("Ready 0.9.30-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));return 0;
 }

@@ -27,7 +27,6 @@ static void *resolve(const char *name){
         if(!strcmp(name,"Render::ActualDrawCall"))return missing_actual?NULL:renderer_code+0x6c5d0;
         if(!strcmp(name,"Render::DrawVertexArray"))return renderer_code+0x6c690;
         if(!strcmp(name,"GameRenderer::RenderSceneUI"))return renderer_code+0xec90;
-        if(!strcmp(name,"GameRenderer::RenderAreaHighlights"))return renderer_code+0x1c3d0;
         if(!strcmp(name,"GameRenderer::RenderSuspiciousAreas"))return renderer_code-0x1c90;
         if(!strcmp(name,"Render::DrawClientSideBuffer"))return renderer_code+0x6c8f0;
     }
@@ -200,18 +199,6 @@ int main(void){
     trajectory_post(&ring_outer,NULL);assert(!grenade_ring_caller);
     area_scope=0;trajectory_pre(&ring_outer,NULL);assert(!grenade_ring_caller);trajectory_post(&ring_outer,NULL);
     puts("PASS grenade ring requires exact parent caller and area scope; nested sound draw excluded");
-    assert(!grenade_area_return);
-    unsigned char *area=renderer_code+0x1c3d0;
-    const unsigned char area_prefix[]={0x48,0x8b,0xc4,0x55,0x41,0x57,0x48,0x8d,0xa8,0xf8,0xfe,0xff,0xff,0x48,0x81,0xec};
-    memcpy(area,area_prefix,sizeof area_prefix);
-    ui[0xcf]=0xe8;rel=(int32_t)(area-(ui+0xd4));memcpy(ui+0xd0,&rel,4);
-    area[0xb9c]=0xe8;rel=(int32_t)(draw-(area+0xba1));memcpy(area+0xb9d,&rel,4);
-    assert(configure_renderer(114)&&grenade_area_return==(uintptr_t)(area+0xba1));
-    area[0xb9d]^=1;assert(configure_renderer(114)&&!grenade_area_return);area[0xb9d]^=1;
-    ui[0xd0]^=1;assert(configure_renderer(114)&&!grenade_area_return);ui[0xd0]^=1;
-    area[1]^=1;assert(configure_renderer(114)&&!grenade_area_return);area[1]^=1;
-    assert(configure_renderer(114)&&grenade_area_return==(uintptr_t)(area+0xba1));
-    puts("PASS grenade area stencil exact native call chain and optional fallback");
     // Real 114-B batch contract, shader-handle discrimination and scope restoration.
     unsigned char *batch_code=renderer_code-0xd00,*blend_code=renderer_code+0xded0;
     memcpy(batch_code,(const unsigned char[]){0x89,0x54,0x24,0x10,0x48,0x81,0xec,0x88,0,0,0},11);
