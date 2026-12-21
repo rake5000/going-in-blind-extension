@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.46","Rake5000","",115);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.46","Rake5000","",116);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -17,7 +17,7 @@ static _Thread_local GLuint grenade_texture;
 static void *render_device;
 static int grenade_texture_offset;
 static bool inlined_paths,separate_guarded_paths,suspicion_supported,batch_suspicion_supported;
-/* 115 has a standalone paths scope but inlined low-level submissions. */
+/* 116 has a standalone paths scope but inlined low-level submissions. */
 static bool modern_115,native115_offline;
 static uintptr_t native115_base;
 static void *shader_build_target,*direct_draw_targets[2];
@@ -26,8 +26,8 @@ static bool map_space_renderer(void){return separate_guarded_paths||modern_115;}
 static unsigned direct115_kind(uintptr_t caller){
     if(!modern_115||caller<native115_base)return 0;
     switch(caller-native115_base){
-        case 0x185667:case 0x185674:return 1; /* trajectory */
-        case 0x16e1f1:case 0x16e1fe:return 2; /* area direct draw / ring candidate */
+        case 0x185897:case 0x1858a4:return 1; /* trajectory */
+        case 0x16e421:case 0x16e42e:return 2; /* area direct draw / ring candidate */
         default:return 0;
     }
 }
@@ -152,7 +152,7 @@ static int draw_pre(DK2ML_Regs *r,void *u){
     return DK2ML_CALL_ORIGINAL;
 }
 static void draw_post(DK2ML_Regs *r,void *u){(void)u;if(r->scratch[0]){LONGLONG cpu=perf_cpu_begin();unsigned i=(unsigned)r->scratch[0]-1;area_depth_after(&calls[i].consumer);live_consumer_after(&calls[i].consumer);live_draw_after(&calls[i].record);call_depth--;perf_cpu_add(cpu,P_UI);}}
-/* On 115 the native wrappers still submit FOV/area/batches. Direct
+/* On 116 the native wrappers still submit FOV/area/batches. Direct
    OpenGL submissions are additional coverage, not a second wrapper pass.
    A wrapper's own draw must never acquire/reset the consumer twice. */
 static int modern_wrapper_pre(DK2ML_Regs *r,void *u){
@@ -165,7 +165,7 @@ static void modern_wrapper_post(DK2ML_Regs *r,void *u){
 static int modern_direct_pre(DK2ML_Regs *r,void *u){
     r->scratch[0]=0;
     uintptr_t caller=r->stack?(uintptr_t)r->stack[0]:0;
-    if(!modern_115||modern_wrapper_depth||caller<native115_base||caller-native115_base>=0x155d000||
+    if(!modern_115||modern_wrapper_depth||caller<native115_base||caller-native115_base>=0x1569000||
        (!fov_scope&&!area_scope&&!suspicion_scope&&!live.phase))return DK2ML_CALL_ORIGINAL;
     int result=draw_pre(r,u);
     r->scratch[0]|=UINT64_C(0x8000000000000000);
@@ -216,7 +216,7 @@ static void shader_plugins_loaded(const DK2ML_Event *event,void *user){
     if(modern_115&&
        (api->CreateSafeHook(shader_build_target,build115_pre,build115_post,NULL)!=DK2ML_OK||
         api->EnableHook(shader_build_target)!=DK2ML_OK)){
-        api->Log("GIB 115 shader Build scope unavailable; not ready");return;
+        api->Log("GIB 116 shader Build scope unavailable; not ready");return;
     }
     if(api->CreateSafeHook(shader_source_target,modern_115?append115_pre:source_pre,modern_115?append115_post:source_post,NULL)!=DK2ML_OK||
        api->EnableHook(shader_source_target)!=DK2ML_OK){
@@ -226,7 +226,7 @@ static void shader_plugins_loaded(const DK2ML_Event *event,void *user){
     }
     shader_source_registered=true;
     api->Log("GIB shader source hook registered after plugin initialization");
-    if(modern_115)log_ready(115);
+    if(modern_115)log_ready(116);
 }
 static bool direct_call(const unsigned char *call,const void *target){
     int32_t displacement;
@@ -306,7 +306,7 @@ static bool configure_renderer(uint32_t version){
     trajectory_return=0;trajectory_caller=false;separate_guarded_paths=false;suspicion_supported=false;
     batch_suspicion_return=0;batch_suspicion_supported=false;batch_suspicion_caller=batch_blend_scope=false;
     inlined_paths=version>=113;
-    if(version==115)return configure_renderer_115();
+    if(version==116)return configure_renderer_115();
     const unsigned char *unified=api->ResolveSymbol("GameRenderer::SetUnifiedTextures");
     const unsigned char prefix[]={0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x05};
     grenade_texture_offset=api->GetFieldOffset("GameRenderer","m_grenadePathTexture");
@@ -411,7 +411,7 @@ static bool hook_draws(void){
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *info){
     (void)info;api=a;
     uint32_t version=api->GetGameVersion();
-    if(version!=112&&version!=113&&version!=114&&version!=115)return 1;
+    if(version!=112&&version!=113&&version!=114&&version!=116)return 1;
     if(!configure_renderer(version)){
         api->Log("Going In Blind Extension renderer layout mismatch on %u",version);
         return 1;
@@ -451,7 +451,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
        Exercise the same deferred hook registration through its stubs in
        the separately mapped image, not in the live game. */
     if(modern_115&&native115_offline){
-        api->Log("GIB 115 offline initialization: checking deferred shader hook registration through SDK tester; no game code executed");
+        api->Log("GIB 116 offline initialization: checking deferred shader hook registration through SDK tester; no game code executed");
         shader_plugins_loaded(NULL,NULL);
         if(!shader_source_registered)return 1;
     }else if(!modern_115)log_ready(version);

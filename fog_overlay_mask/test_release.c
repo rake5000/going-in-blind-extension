@@ -240,67 +240,67 @@ int main(void){
     batch_post(&batch_outer,NULL);assert(!batch_blend_scope);blend_scope=0;batch_suspicion_supported=false;
     puts("PASS batch suspicion exact call/handle/variant/pass/enable guards and nested restoration");
     new_114=false;
-    version=115;
+    version=116;
     options=draw_hooks=0;
     assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0);
     /* Preserve the installer-facing historical marker and its unsupported
-       version check independently of the new 115 executable identity check. */
+       version check independently of the new 116 executable identity check. */
     version=116;
     assert(DK2ML_PluginInit(&a,NULL)!=0&&options==0&&draw_hooks==0);
     puts("PASS 114 renderer guards: reject wrong texture offset, call context, target and unsupported version before hooking");
-    version=115;
-    puts("PASS 115 renderer guard: reject unreviewed executable before hooking");
+    version=116;
+    puts("PASS 116 renderer guard: reject unreviewed executable before hooking");
     {
         unsigned char image[4096]={0};
         IMAGE_DOS_HEADER dos={0};dos.e_magic=IMAGE_DOS_SIGNATURE;dos.e_lfanew=0x100;
         IMAGE_NT_HEADERS64 nt={0};nt.Signature=IMAGE_NT_SIGNATURE;nt.FileHeader.Machine=IMAGE_FILE_MACHINE_AMD64;
         nt.FileHeader.SizeOfOptionalHeader=sizeof(IMAGE_OPTIONAL_HEADER64);nt.OptionalHeader.Magic=IMAGE_NT_OPTIONAL_HDR64_MAGIC;
-        nt.FileHeader.TimeDateStamp=0x6b212e63;nt.OptionalHeader.SizeOfImage=0x155d000;
+        nt.FileHeader.TimeDateStamp=0x6b297a2e;nt.OptionalHeader.SizeOfImage=0x1569000;
         memcpy(image,&dos,sizeof dos);memcpy(image+dos.e_lfanew,&nt,sizeof nt);
         assert(image_identity_115(image));
         nt.FileHeader.TimeDateStamp++;memcpy(image+dos.e_lfanew,&nt,sizeof nt);
         assert(!image_identity_115(image));
         nt.FileHeader.TimeDateStamp--;nt.OptionalHeader.SizeOfImage--;memcpy(image+dos.e_lfanew,&nt,sizeof nt);
         assert(!image_identity_115(image));
-        unsigned char elements[]={0xff,0x15,0x11,0x31,0x5e,0},arrays[]={0xff,0x15,0x0c,0x31,0x5e,0};
-        assert(direct115_slot_matches(elements,0x185661,0x768778));
-        assert(direct115_slot_matches(arrays,0x18566e,0x768780));
-        assert(!direct115_slot_matches(elements,0x185661,0x768780));
-        arrays[2]^=1;assert(!direct115_slot_matches(arrays,0x18566e,0x768780));
-        puts("PASS 115 mapped PE identity and exact unbound OpenGL import slot guards");
+        unsigned char elements[]={0xff,0x15,0xe9,0x6e,0x5e,0},arrays[]={0xff,0x15,0xec,0x6e,0x5e,0};
+        assert(direct115_slot_matches(elements,0x185891,0x76c780));
+        assert(direct115_slot_matches(arrays,0x18589e,0x76c790));
+        assert(!direct115_slot_matches(elements,0x185891,0x76c790));
+        arrays[2]^=1;assert(!direct115_slot_matches(arrays,0x18589e,0x76c790));
+        puts("PASS 116 mapped PE identity and exact unbound OpenGL import slot guards");
     }
     {
-    /* Exact 115 caller classification; the Camera final quad and ordinary
+    /* Exact 116 caller classification; the Camera final quad and ordinary
        sound draw callers do not become trajectory/ring candidates. */
     modern_115=true;native115_base=0x140000000ull;
-    assert(direct115_kind(native115_base+0x185667)==1&&direct115_kind(native115_base+0x185674)==1);
-    assert(direct115_kind(native115_base+0x16e1f1)==2&&direct115_kind(native115_base+0x16e1fe)==2);
-    assert(!direct115_kind(native115_base+0x15aec9)&&!direct115_kind(native115_base+0x185668));
+    assert(direct115_kind(native115_base+0x185897)==1&&direct115_kind(native115_base+0x1858a4)==1);
+    assert(direct115_kind(native115_base+0x16e421)==2&&direct115_kind(native115_base+0x16e42e)==2);
+    assert(!direct115_kind(native115_base+0x15b0f9)&&!direct115_kind(native115_base+0x185898));
     unsigned char program[784]={0},inner_program[784]={0};
     const char *vertex_name="data/shaders/unified.vert",*fragment_name="data/shaders/area_highlight.frag";
     memcpy(program+0x2e0,&vertex_name,sizeof vertex_name);memcpy(program+0x2f8,&fragment_name,sizeof fragment_name);
     DK2ML_Regs outer={0},inner={0};outer.rcx=(uintptr_t)program;inner.rcx=(uintptr_t)inner_program;
     build115_pre(&outer,NULL);build115_pre(&inner,NULL);assert(build115_program==(uintptr_t)inner_program);
     build115_post(&inner,NULL);assert(build115_program==(uintptr_t)program);
-    assert(shader115_kind(native115_base+0x1c902f,(uintptr_t)program)==7);
-    assert(shader115_kind(native115_base+0x1c9250,(uintptr_t)program)==2);
-    assert(shader115_kind(native115_base+0x1c9251,(uintptr_t)program)<0);
+    assert(shader115_kind(native115_base+0x1c950f,(uintptr_t)program)==7);
+    assert(shader115_kind(native115_base+0x1c9730,(uintptr_t)program)==2);
+    assert(shader115_kind(native115_base+0x1c9731,(uintptr_t)program)<0);
     char *source=calloc(1,65536);assert(source);int length=0;
-    uint64_t stack[]={native115_base+0x1c9250};
+    uint64_t stack[]={native115_base+0x1c9730};
     DK2ML_Regs append={0};append.rcx=(uintptr_t)source;append.rdx=(uintptr_t)&length;append.stack=stack;append.r8=1;
     append115_pre(&append,NULL);assert(append.scratch[0]==3);
     const char *fixture="#version 140\nout vec4 outFragColor0;\nvoid main(){outFragColor0=vec4(1.0);}\n";
     length=(int)strlen(fixture);memcpy(source,fixture,(size_t)length);append.rax=0;
     append115_post(&append,NULL);assert(length>(int)strlen(fixture)&&strstr(source,"RAKE_LIVE_AREA_V1")&&append.rax==0);
     int patched_length=length;append115_post(&append,NULL);assert(length==patched_length);
-    stack[0]=native115_base+0x1c9251;append115_pre(&append,NULL);assert(!append.scratch[0]);
-    stack[0]=native115_base+0x1c9250;length=0;append115_pre(&append,NULL);length=65536;
+    stack[0]=native115_base+0x1c9731;append115_pre(&append,NULL);assert(!append.scratch[0]);
+    stack[0]=native115_base+0x1c9730;length=0;append115_pre(&append,NULL);length=65536;
     append115_post(&append,NULL);assert(length==65536);
     length=0;append115_pre(&append,NULL);memcpy(source,"#version 140",12);length=12;
     append115_post(&append,NULL);assert(length==12);
     build115_post(&outer,NULL);assert(!build115_program);free(source);
     modern_115=false;native115_base=0;
-    puts("PASS 115 draw caller and nested shader Build/append contracts, length pointer, recursion, duplicate, overflow and incomplete source");
+    puts("PASS 116 draw caller and nested shader Build/append contracts, length pointer, recursion, duplicate, overflow and incomplete source");
     }
     WritePrivateProfileStringW(NULL,NULL,NULL,path);DeleteFileW(path);RemoveDirectoryW(config_dir());
     puts("PASS shipping configuration: only master setting, persisted enable/disable, old performance settings ignored, roof/fast paths built in, no live profiler");return 0;

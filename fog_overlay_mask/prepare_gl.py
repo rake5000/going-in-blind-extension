@@ -22,12 +22,12 @@ def load_name(va):
  code=image_bytes(va,7);assert code[:3] in [b'\x4c\x8d\x05',b'\x48\x8d\x15']
  address=va+7+struct.unpack_from('<i',code,3)[0]
  return image_bytes(address,160).split(b'\0')[0].decode()
-# 115's initialization is optimized differently. Derive the unique native
+# 116's initialization is optimized differently. Derive the unique native
 # shader request from the exact executable instead of reusing 114 addresses.
 def native_path_pair_115():
- assert hashlib.sha256(exe).hexdigest()=='1c9fda2b94e75838c8908f41ab955d4254af4b765e618527c7e584b7fd1180f8'
- assert struct.unpack_from('<I',exe,pe+24+56)[0]==0x155d000
- target=0x1401cb680
+ assert hashlib.sha256(exe).hexdigest()=='e22b6132eb136bc114be9705a97bef50509bf2f16b1dcb89abf5ac20ec6cf45c'
+ assert struct.unpack_from('<I',exe,pe+24+56)[0]==0x1569000
+ target=0x1401cbb60
  field=0x908
  refs={b'\x4c\x8d\x05':[],b'\x48\x8d\x15':[]}
  for i,(vs,rva,size,raw) in enumerate(sections):
@@ -55,10 +55,10 @@ def native_path_pair_115():
            store[j+2:j+6]==struct.pack('<I',field) for j in range(len(store)-5)):
      candidates.add(request)
  if len(candidates)!=1:
-  raise ValueError(f'115 native grenade trajectory shader pair/store not uniquely verified: {sorted(hex(c) for c in candidates)}')
+  raise ValueError(f'116 native grenade trajectory shader pair/store not uniquely verified: {sorted(hex(c) for c in candidates)}')
  return 'data/shaders/path.vert','data/shaders/downscaleUI.frag',candidates.pop(),field
 
-if struct.unpack_from('<I',exe,pe+8)[0]==0x6b212e63:
+if struct.unpack_from('<I',exe,pe+8)[0]==0x6b297a2e:
  native_vertex,native_fragment,request,field=native_path_pair_115()
 else:
  for fragment, vertex, request, field in (
