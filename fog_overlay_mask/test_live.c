@@ -549,7 +549,7 @@ int main(int argc,char **argv){
     modern_115=true;native115_base=0x140000000ull;
     for(int matching=0;matching<2;matching++){
         for(int correct_texture=0;correct_texture<2;correct_texture++){
-            DK2ML_Regs direct={0};uint64_t stack[1]={native115_base+(matching?0x185897:0x185898)};direct.stack=stack;
+            DK2ML_Regs direct={0};uint64_t stack[1]={native115_base+(matching?0x18bc5b:0x18bc5c)};direct.stack=stack;
             glBindTexture(GL_TEXTURE_2D,correct_texture?grenade:walking_texture);glClear(GL_COLOR_BUFFER_BIT);
             fov_scope=1;assert(modern_direct_pre(&direct,NULL)==DK2ML_CALL_ORIGINAL);
             glDrawArrays(GL_TRIANGLE_STRIP,0,4);modern_direct_post(&direct,NULL);fov_scope=0;
@@ -563,7 +563,7 @@ int main(int argc,char **argv){
         }
     }
     {
-        DK2ML_Regs direct={0};uint64_t stack[1]={native115_base+0x185897};direct.stack=stack;
+        DK2ML_Regs direct={0};uint64_t stack[1]={native115_base+0x18bc5b};direct.stack=stack;
         modern_wrapper_depth=1;fov_scope=1;
         assert(modern_direct_pre(&direct,NULL)==DK2ML_CALL_ORIGINAL&&!direct.scratch[0]);
         modern_direct_post(&direct,NULL);assert(modern_wrapper_depth==1&&!call_depth);

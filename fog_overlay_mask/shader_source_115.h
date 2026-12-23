@@ -14,8 +14,8 @@ static void build115_post(DK2ML_Regs *r,void *u){(void)u;build115_program=(uintp
 static int shader115_kind(uintptr_t caller,uintptr_t program){
     if(!program||caller<native115_base)return -1;
     uintptr_t offset=caller-native115_base;
-    bool vertex=offset==0x1c950f;
-    if(!vertex&&offset!=0x1c9730)return -1;
+    bool vertex=offset==0x1d13c9;
+    if(!vertex&&offset!=0x1d15ea)return -1;
     /* Embedded sShader (24 bytes); filename pointer at +8. Build stores
        heap copies of the vertex/fragment names at these exact offsets. */
     uintptr_t name=0;

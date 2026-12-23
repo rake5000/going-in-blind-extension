@@ -25,9 +25,9 @@ def load_name(va):
 # 116's initialization is optimized differently. Derive the unique native
 # shader request from the exact executable instead of reusing 114 addresses.
 def native_path_pair_115():
- assert hashlib.sha256(exe).hexdigest()=='e22b6132eb136bc114be9705a97bef50509bf2f16b1dcb89abf5ac20ec6cf45c'
- assert struct.unpack_from('<I',exe,pe+24+56)[0]==0x1569000
- target=0x1401cbb60
+ assert hashlib.sha256(exe).hexdigest()=='fea4c924fc3a05aa3979e895d8df1aac8196514f2632fc73105551fe87c12f99'
+ assert struct.unpack_from('<I',exe,pe+24+56)[0]==0x1586000
+ target=0x1401d3c20
  field=0x908
  refs={b'\x4c\x8d\x05':[],b'\x48\x8d\x15':[]}
  for i,(vs,rva,size,raw) in enumerate(sections):
@@ -58,7 +58,7 @@ def native_path_pair_115():
   raise ValueError(f'116 native grenade trajectory shader pair/store not uniquely verified: {sorted(hex(c) for c in candidates)}')
  return 'data/shaders/path.vert','data/shaders/downscaleUI.frag',candidates.pop(),field
 
-if struct.unpack_from('<I',exe,pe+8)[0]==0x6b297a2e:
+if struct.unpack_from('<I',exe,pe+8)[0]==0x6b2bada8:
  native_vertex,native_fragment,request,field=native_path_pair_115()
 else:
  for fragment, vertex, request, field in (

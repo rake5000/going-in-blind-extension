@@ -26,8 +26,8 @@ static bool map_space_renderer(void){return separate_guarded_paths||modern_115;}
 static unsigned direct115_kind(uintptr_t caller){
     if(!modern_115||caller<native115_base)return 0;
     switch(caller-native115_base){
-        case 0x185897:case 0x1858a4:return 1; /* trajectory */
-        case 0x16e421:case 0x16e42e:return 2; /* area direct draw / ring candidate */
+        case 0x18bc5b:case 0x18bc68:return 1; /* trajectory */
+        case 0x173d47:case 0x173d65:return 2; /* area direct draw / ring candidate */
         default:return 0;
     }
 }
@@ -165,7 +165,7 @@ static void modern_wrapper_post(DK2ML_Regs *r,void *u){
 static int modern_direct_pre(DK2ML_Regs *r,void *u){
     r->scratch[0]=0;
     uintptr_t caller=r->stack?(uintptr_t)r->stack[0]:0;
-    if(!modern_115||modern_wrapper_depth||caller<native115_base||caller-native115_base>=0x1569000||
+    if(!modern_115||modern_wrapper_depth||caller<native115_base||caller-native115_base>=0x1586000||
        (!fov_scope&&!area_scope&&!suspicion_scope&&!live.phase))return DK2ML_CALL_ORIGINAL;
     int result=draw_pre(r,u);
     r->scratch[0]|=UINT64_C(0x8000000000000000);
