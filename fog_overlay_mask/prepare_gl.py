@@ -25,7 +25,7 @@ def load_name(va):
 # 116's initialization is optimized differently. Derive the unique native
 # shader request from the exact executable instead of reusing 114 addresses.
 def native_path_pair_115():
- assert hashlib.sha256(exe).hexdigest()=='fea4c924fc3a05aa3979e895d8df1aac8196514f2632fc73105551fe87c12f99'
+ assert hashlib.sha256(exe).hexdigest()=='edca101245b6e8958ec3ab7b15f7eada2fcbfee6581f56081e4176bc790bed97'
  assert struct.unpack_from('<I',exe,pe+24+56)[0]==0x1586000
  target=0x1401d3c20
  field=0x908
