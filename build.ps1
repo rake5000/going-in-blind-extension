@@ -41,3 +41,10 @@ if ($Symtest) {
     & $Symtest $game $binary
     if ($LASTEXITCODE) { throw 'Offline loader validation failed.' }
 }
+
+$settingsIcons=Join-Path $output 'package/textures/gui'
+New-Item -ItemType Directory -Force -Path $settingsIcons | Out-Null
+foreach ($state in 'normal','hover') {
+    $icon=Join-Path $PSScriptRoot "package/textures/gui/gibe_settings_$state.tga"
+    Copy-Item -LiteralPath $icon -Destination $settingsIcons -Force
+}

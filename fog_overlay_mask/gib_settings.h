@@ -174,7 +174,8 @@ static bool gib_register_mission_menu(void)
     const DK2ML_MenuButton button = {
         .structSize = sizeof button,
         .tooltip = GIB_MENU_TITLE,
-        .label = "GIBe",
+        .icon = "data/textures/gui/gibe_settings_normal.tga",
+        .iconHover = "data/textures/gui/gibe_settings_hover.tga",
         .onClick = gib_menu_toggle
     };
     return api->Subscribe(DK2ML_EVENT_FRAME, gib_menu_frame, NULL) == DK2ML_OK &&
