@@ -36,7 +36,7 @@ _Static_assert(sizeof(DoorMenuDefinition) == 0x10c, "waypoint definition size");
 
 #define DOOR_AT(type, object, offset) (*(type *)((unsigned char *)(object) + (offset)))
 static const float door_check_tag = -32768.0f;
-static bool door_discovery_ready;
+static bool door_discovery_ready, check_door_enabled;
 static int64_t door_running_state;
 static unsigned char *door_image;
 static void **door_client, **door_potential, **door_humans, **door_texture_manager;
@@ -68,10 +68,14 @@ static void *door_entity(uint32_t id)
     return vtable[1] == door_get_type ? entity : NULL;
 }
 
+static bool door_mission_active(void)
+{
+    return door_discovery_ready && !api->IsReplaying() && api->GetGameState() == door_running_state;
+}
+
 static bool door_active(void)
 {
-    return door_discovery_ready && enable_setting.value && !api->IsReplaying() &&
-        api->GetGameState() == door_running_state;
+    return enable_setting.value && check_door_enabled && door_mission_active();
 }
 
 static bool door_unknown(uint32_t id)
@@ -275,7 +279,7 @@ static int door_menu_pre(DK2ML_Regs *regs, void *user)
     regs->scratch[0] = door_menu_unknown;
     regs->scratch[1] = 0;
     door_menu_unknown = 0;
-    if (!door_active() || !regs->rdx) return DK2ML_CALL_ORIGINAL;
+    if (!door_mission_active() || !regs->rdx) return DK2ML_CALL_ORIGINAL;
     DoorWaypointAction *action = &DOOR_AT(DoorWaypointAction, (void *)regs->rdx, DOOR_ACTION_OFFSET);
     uint32_t id = door_checked_target(action);
     if (id && door_entity(id)) {
@@ -347,7 +351,7 @@ static int door_render_endpoint(DK2ML_Regs *regs, void *user)
     (void)user;
     // Replace the main glyph of the placed waypoint. The native go-code
     // renderer receives no hold flag and therefore adds no second icon.
-    if (door_active() && regs->stack && regs->stack[0] == (uintptr_t)door_image + 0x18a863 &&
+    if (door_mission_active() && regs->stack && regs->stack[0] == (uintptr_t)door_image + 0x18a863 &&
         regs->r13 && door_checked_target(&DOOR_AT(DoorWaypointAction, (void *)regs->r13, DOOR_ACTION_OFFSET)) &&
         door_load_icons()) {
         door_set_texture((void *)regs->rcx, door_check_normal);
@@ -435,7 +439,7 @@ static int door_marker_collision(DK2ML_Regs *regs, void *user)
 static int door_change_action(DK2ML_Regs *regs, void *user)
 {
     (void)user;
-    if (!door_active()) return DK2ML_CALL_ORIGINAL;
+    if (!door_mission_active()) return DK2ML_CALL_ORIGINAL;
     DoorWaypointAction *action = &DOOR_AT(DoorWaypointAction, (void *)regs->rcx, DOOR_ACTION_OFFSET);
     uint32_t id = door_checked_target(action);
     uint32_t target = (uint32_t)regs->r9;

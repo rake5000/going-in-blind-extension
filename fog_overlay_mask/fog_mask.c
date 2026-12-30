@@ -9,7 +9,7 @@
 #include "../native/module_enable.h"
 #include "shader_patch.h"
 #include "live_gpu.h"
-DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.51-dev","Rake5000","",116);
+DK2ML_PLUGIN_MANIFEST(3,"Going In Blind Rake5000 Extension","0.9.52-dev","Rake5000","",116);
 static const DK2ML_API *api;
 static ModuleEnable enable_setting;
 static _Thread_local unsigned fov_scope,area_scope,blend_scope,suspicion_scope;
@@ -208,7 +208,7 @@ static bool hook(const char *name,DK2ML_PreFn pre,DK2ML_PostFn post){
 static void *shader_source_target;
 static bool shader_source_registered;
 static void log_ready(uint32_t version){
-    api->Log("Ready 0.9.51-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));
+    api->Log("Ready 0.9.52-dev Going In Blind Rake5000 Extension on %u: FOV, grenade area and throw trajectory masking; suspicion zone masking %s.",version,suspicion_supported&&batch_suspicion_supported?"enabled":(suspicion_supported?"UI only":"unsupported"));
 }
 static void shader_plugins_loaded(const DK2ML_Event *event,void *user){
     (void)event;(void)user;
@@ -409,6 +409,7 @@ static bool hook_draws(void){
            hook("Render::DrawClientSideBuffer",draw_pre,draw_post);
 }
 #include "door_discovery.h"
+#include "gib_settings.h"
 
 DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *info){
     (void)info;api=a;
@@ -446,7 +447,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API *a,const DK2ML_PluginInfo *inf
         }
         if(!batch_shader_manager_global)api->Log("GIB batch suspicion shader selector unavailable; batch masking disabled");
     }
-    if(version==116)api->Log("GIB door discovery %s",door_discovery_init(version)?"enabled":"unavailable on this build");
+    if(version==116)api->Log("GIB door discovery %s",door_discovery_init(version)?"available":"unavailable on this build");
+    if(!gib_settings_init())return 1;
     if(api->Subscribe(DK2ML_EVENT_PLUGINS_LOADED,shader_plugins_loaded,NULL)!=DK2ML_OK)return 1;
     api->Log("GIB batch suspicion masking %s",batch_suspicion_supported?"enabled":"unsupported");
     api->Log("GIB grenade ring masking %s",grenade_ring_return?"enabled":"unsupported");
