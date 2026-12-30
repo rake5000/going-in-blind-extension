@@ -169,12 +169,15 @@ static bool hover_init(void)
     hover_input = api->ResolveSymbol("g_pGameInput");
     hover_client = api->ResolveSymbol("g_pGameClient");
     hover_cursor = api->ResolveSymbol("PointerState::m_cursor");
-    hover_unproject = (void *)GIB115_ENTRY("GameClient::ConvertScreenToMapCoords", 0x1a2c50,
-                                          0x48,0x89,0x5c,0x24,0x08,0x57);
-    const void *render = GIB115_ENTRY("GameRenderer::RenderGame", 0x15ccb0,
-                                     0x40,0x55,0x53,0x57,0x48,0x8d,0x6c,0x24,0xa0);
-    const void *tooltip = GIB115_ENTRY("GameGUI::UpdateEntityTooltip", 0xfffe0,
-                                      0x40,0x53,0x55,0x41,0x54,0x41,0x55,0x48,0x81,0xec,0x48,0x0a,0x00,0x00);
+    const unsigned char unproject_prefix[] = {0x48,0x89,0x5c,0x24,0x08,0x57};
+    const unsigned char render_prefix[] = {0x40,0x55,0x53,0x57,0x48,0x8d,0x6c,0x24,0xa0};
+    const unsigned char tooltip_prefix[] = {0x40,0x53,0x55,0x41,0x54,0x41,0x55,0x48,0x81,0xec,0x48,0x0a,0x00,0x00};
+    hover_unproject = (void *)verified115("GameClient::ConvertScreenToMapCoords", 0x1a2c50,
+                                         unproject_prefix, sizeof unproject_prefix);
+    const void *render = verified115("GameRenderer::RenderGame", 0x15ccb0,
+                                     render_prefix, sizeof render_prefix);
+    const void *tooltip = verified115("GameGUI::UpdateEntityTooltip", 0xfffe0,
+                                      tooltip_prefix, sizeof tooltip_prefix);
     if ((uintptr_t)hover_input != native115_base + 0x10e4870 ||
         (uintptr_t)hover_client != native115_base + 0x110ede0 ||
         (uintptr_t)hover_cursor != native115_base + 0x11104f8 ||
