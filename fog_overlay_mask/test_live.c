@@ -119,15 +119,47 @@ static void hover_regression(void)
     hover_tooltip_pre(&regs, NULL);
     assert(input[3] == 23 && *profile == 4);
     hover_tooltip_post(&regs, NULL);
+    /* The floor projects to a visible texel. The game's actual pick is
+       over concealed geometry, as can happen with a tilted camera. */
+    uintptr_t pick_stack[] = {native115_base + 0x144f27};
+    uint32_t picked_entity[5] = {0, 0, 0, 0, 23};
+    const float picked_world[] = {-4.0f, 2.0f, -4.0f};
+    DK2ML_Regs pick = {0};
+    pick.stack = pick_stack;
+    pick.r9 = (uintptr_t)picked_world;
+    pick.rax = (uintptr_t)picked_entity;
+    assert(hover_pick_pre(&pick, NULL) == DK2ML_CALL_ORIGINAL);
+    hover_pick_post(&pick, NULL);
+    assert(hover_concealed(23) && !hover_concealed(24));
+    hover_render_pre(&regs, NULL);
+    assert(input[3] == 0);
+    hover_render_post(&regs, NULL);
+    hover_tooltip_pre(&regs, NULL);
+    assert(input[3] == 0 && *profile == -1);
+    hover_tooltip_post(&regs, NULL);
+    assert(input[3] == 23 && *profile == 4);
+
     cursor[0] = -4.0f;
     cursor[1] = 4.0f;
-    assert(!hover_concealed());
+    assert(!hover_concealed(23));
+    cursor[0] = 4.0f;
+    cursor[1] = -4.0f;
+    pick_stack[0] = native115_base + 0x148a25;
+    pick.rax = 0;
+    hover_pick_pre(&pick, NULL);
+    hover_pick_post(&pick, NULL);
+    assert(hover_concealed(23));
+    pick_stack[0] = native115_base + 0x144f27;
+    hover_pick_pre(&pick, NULL);
+    hover_pick_post(&pick, NULL);
+    assert(!hover_concealed(23));
+    cursor[0] = -4.0f;
     cursor[1] = -4.0f;
     enable_setting.value = false;
-    assert(!hover_concealed());
+    assert(!hover_concealed(23));
     enable_setting.value = true;
     hover_reset(NULL, NULL);
-    assert(!hover_concealed());
+    assert(!hover_concealed(23));
 
     GLint state;
     glGetIntegerv(L_READ_BINDING, &state);
@@ -150,7 +182,7 @@ static void hover_regression(void)
     enable_setting.value = saved_enabled;
     api = saved_api;
     assert(glGetError() == GL_NO_ERROR);
-    puts("PASS world hover suppression: concealed, visible and partial coverage, preserved selection, tooltip and GL state");
+    puts("PASS world hover suppression: native picked surface, visible and partial coverage, preserved selection, tooltip and GL state");
 }
 
 /* Keep the pre-existing scene-copy fixture independent of the new shader
