@@ -44,6 +44,9 @@ static DK2ML_Status create(void *p,DK2ML_PreFn pre,DK2ML_PostFn post,void *u){(v
 static DK2ML_Status enable(void *p){if(in_shader_event){assert(p==shader_source_target);shader_enables++;}return DK2ML_OK;}
 static DK2ML_Status option(const DK2ML_Option *o){assert(o->type==DK2ML_OPTION_BOOL&&!strcmp(o->label,"Enable Going In Blind Extension"));saved_option=*o;options++;return DK2ML_OK;}
 int main(void){
+    assert(hover_texel(-16.0f,32,2048)==0 && hover_texel(0.0f,32,2048)==1024);
+    assert(hover_texel(5.0f,20,2048)==1536 && hover_texel(16.0f,32,2048)==-1);
+    assert(hover_texel(NAN,32,2048)==-1 && hover_texel(0.0f,0,2048)==-1);
     assert(FOM_DIRECT_MODE&&FOM_FAST_ROOF);assert(perf_begin(P_ROOF)==-1&&perf_cpu_begin()==0);
     CreateDirectoryW(config_dir(),NULL);const wchar_t *path=L"offline-release-config\\settings.ini";
     assert(WritePrivateProfileStringW(L"Performance",L"DirectRoofMask",L"0",path));assert(WritePrivateProfileStringW(L"Performance",L"FastWallMask",L"0",path));assert(WritePrivateProfileStringW(L"Performance",L"RecordTimings",L"1",path));assert(WritePrivateProfileStringW(L"Module",L"Enabled",L"0",path));

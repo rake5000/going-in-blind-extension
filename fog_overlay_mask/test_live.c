@@ -33,6 +33,126 @@ static GLuint map_program(const char *vertex,const char *fragment,bool unified){
     assert(lGetUniformLocation(p,"rakeMapSpace")>=0);
     return p;
 }
+static int64_t hover_test_state(void)
+{
+    return hover_running_state;
+}
+
+static float *hover_test_unproject(const void *client, float *point, float x, float y)
+{
+    assert(client == hover_mask.client);
+    point[0] = x;
+    point[1] = 0.0f;
+    point[2] = y;
+    return point;
+}
+
+static void hover_regression(void)
+{
+    enum { PACK_BUFFER = 0x88eb, PACK_BUFFER_BINDING = 0x88ed };
+    const DK2ML_API *saved_api = api;
+    DK2ML_API hover_api = {0};
+    hover_api.GetGameState = hover_test_state;
+    api = &hover_api;
+    bool saved_enabled = enable_setting.value;
+    GLuint texture, fb, pack_buffer;
+    GLint read, draw, binding, original_pack;
+    glGetIntegerv(L_READ_BINDING, &read);
+    glGetIntegerv(L_DRAW_BINDING, &draw);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &binding);
+    glGetIntegerv(PACK_BUFFER_BINDING, &original_pack);
+
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    GLint unpack_alignment;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT, &unpack_alignment);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    const GLubyte mask[4] = {255, 0, 192, 255};
+    glTexImage2D(GL_TEXTURE_2D, 0, 0x8229, 2, 2, 0, GL_RED, GL_UNSIGNED_BYTE, mask);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, unpack_alignment);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)binding);
+    lGenFramebuffers(1, &fb);
+    lBindFramebuffer(L_DRAW, fb);
+    lFramebufferTexture2D(L_DRAW, L_COLOR, GL_TEXTURE_2D, texture, 0);
+    glDrawBuffer(L_COLOR);
+    assert(lCheckFramebufferStatus(L_DRAW) == 0x8cd5);
+    lBindFramebuffer(L_DRAW, (GLuint)draw);
+
+    void (APIENTRY *gen_buffers)(GLsizei, GLuint *) = (void *)wglGetProcAddress("glGenBuffers");
+    void (APIENTRY *delete_buffers)(GLsizei, const GLuint *) = (void *)wglGetProcAddress("glDeleteBuffers");
+    void (APIENTRY *delete_framebuffers)(GLsizei, const GLuint *) = (void *)wglGetProcAddress("glDeleteFramebuffers");
+    assert(gen_buffers && delete_buffers && delete_framebuffers);
+    gen_buffers(1, &pack_buffer);
+    lBindBuffer(PACK_BUFFER, pack_buffer);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 2);
+
+    uint32_t input[4] = {0, 0, 17, 23};
+    int32_t gui[0x180 / sizeof(int32_t)] = {0};
+    int32_t *profile = &gui[0x17c / sizeof(int32_t)];
+    float cursor[2] = {-4.0f, -4.0f};
+    void *client = input, *input_ptr = input;
+    hover_input = &input_ptr;
+    hover_client = &client;
+    hover_cursor = cursor;
+    hover_unproject = hover_test_unproject;
+    hover_ready = enable_setting.value = true;
+    hover_mask.client = client;
+    hover_mask.context = wglGetCurrentContext();
+    hover_mask.framebuffer = fb;
+    hover_mask.width = hover_mask.height = 2;
+    hover_mask.map_width = hover_mask.map_height = 16;
+    hover_mask.sampled_x = -1;
+
+    DK2ML_Regs regs = {0};
+    regs.rcx = (uintptr_t)gui;
+    *profile = 4;
+    assert(hover_render_pre(&regs, NULL) == DK2ML_CALL_ORIGINAL);
+    assert(input[3] == 0 && input[2] == 17);
+    hover_render_post(&regs, NULL);
+    assert(input[3] == 23);
+    assert(hover_tooltip_pre(&regs, NULL) == DK2ML_CALL_ORIGINAL);
+    assert(input[3] == 0 && *profile == -1);
+    hover_tooltip_post(&regs, NULL);
+    assert(input[3] == 23 && *profile == 4);
+
+    cursor[0] = 4.0f;
+    hover_tooltip_pre(&regs, NULL);
+    assert(input[3] == 23 && *profile == 4);
+    hover_tooltip_post(&regs, NULL);
+    cursor[0] = -4.0f;
+    cursor[1] = 4.0f;
+    assert(!hover_concealed());
+    cursor[1] = -4.0f;
+    enable_setting.value = false;
+    assert(!hover_concealed());
+    enable_setting.value = true;
+    hover_reset(NULL, NULL);
+    assert(!hover_concealed());
+
+    GLint state;
+    glGetIntegerv(L_READ_BINDING, &state);
+    assert(state == read);
+    glGetIntegerv(L_DRAW_BINDING, &state);
+    assert(state == draw);
+    glGetIntegerv(PACK_BUFFER_BINDING, &state);
+    assert(state == (GLint)pack_buffer);
+    glGetIntegerv(GL_PACK_SKIP_PIXELS, &state);
+    assert(state == 2);
+    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
+    lBindBuffer(PACK_BUFFER, (GLuint)original_pack);
+    delete_buffers(1, &pack_buffer);
+    delete_framebuffers(1, &fb);
+    glDeleteTextures(1, &texture);
+    hover_ready = false;
+    hover_cursor = NULL;
+    hover_client = hover_input = NULL;
+    hover_unproject = NULL;
+    enable_setting.value = saved_enabled;
+    api = saved_api;
+    assert(glGetError() == GL_NO_ERROR);
+    puts("PASS world hover suppression: concealed, visible and partial coverage, preserved selection, tooltip and GL state");
+}
+
 /* Keep the pre-existing scene-copy fixture independent of the new shader
    links. Run these links after all legacy graphics checks. */
 static void map_native_fixture_regression(void){
@@ -739,6 +859,7 @@ int main(int argc,char **argv){
     glFinish();/* Offline fixture only: the live profiler never waits. */
     perf_poll();assert(!performance.ring[perf_slot].pending&&perf_result_reads==2);pGetQueryObjectui64v=real_perf_get;performance.frames=30;perf_frame(true);assert(performance.active>=0);int abandoned=performance.active;assert(perf_begin(P_ROOF)>=0);perf_submit();assert(!performance.ring[abandoned].pending);performance.enabled=false;perf_frame(true);assert(performance.active<0&&perf_begin(P_ROOF)<0);assert(glGetError()==GL_NO_ERROR);
     puts("PASS optional timestamp profiler: unavailable results never read, completed results consumed, abandoned samples discarded, no queries when disabled");
+    hover_regression();
     map_native_fixture_regression();
     map_regression(patched,width,height,&probe_api);
     /* Production native depth texture lookup preserves texture binding. */
