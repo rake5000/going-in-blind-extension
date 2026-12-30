@@ -1,12 +1,15 @@
 /* Door discovery for the signed DK2 1.16 Steam build 27628156. */
 #pragma once
 #include <stddef.h>
+#include <math.h>
 
 enum {
     DOOR_ENTITY_COUNT = 8192,
     DOOR_ACTION_OFFSET = 0x1f0,
-    DOOR_ACTION_WAIT = 7,
-    DOOR_WAIT_IN_PLACE = 6
+    DOOR_ACTION_NONE = 0,
+    DOOR_ACTION_CHECK_BUTTON = 7,
+    DOOR_ACTION_PLANT_CHARGE = 24,
+    DOOR_SERVER_ACTION_OFFSET = 0x13c
 };
 
 typedef struct {
@@ -39,11 +42,18 @@ static unsigned char *door_image;
 static void **door_client, **door_potential, **door_humans, **door_texture_manager;
 static void *door_get_type;
 static uint32_t door_revealed[DOOR_ENTITY_COUNT / 32];
-static uint32_t door_check_normal, door_check_path;
+static uint32_t door_check_normal;
 static DoorMenuDefinition door_check_button;
 static bool (*door_interaction_range)(int, float, float, void *, float *, float *, float *);
 static void *(*door_make_button)(void *, const DoorMenuDefinition *, uint32_t, void *);
 static uint32_t (*door_load_texture)(void *, const char *, bool);
+static void (*door_set_texture)(void *, uint32_t);
+static void (*door_cut_route)(void *, int, float, float, bool *);
+static void (*door_cut_human_route)(void *, int, float, float, bool);
+static void *(*door_waypoint_owner)(void *);
+static const DoorMenuDefinition *(*door_equipment_definition)(const void *);
+static bool (*door_base_accepts_equipment)(void *, const void *);
+static _Thread_local void *door_passive_marker;
 static _Thread_local uint32_t door_request_target;
 static _Thread_local unsigned door_menu_unknown;
 static _Thread_local unsigned door_wire_depth;
@@ -75,7 +85,6 @@ static bool door_action_type(uint32_t type)
         case 20: // Kick.
         case 21: // Open.
         case 22: // Close.
-        case 24: // Plant explosives.
         case 26: // Spy camera.
         case 27: // Crowbar.
         case 28: // Feet of steel.
@@ -93,7 +102,7 @@ static bool door_action_type(uint32_t type)
 
 static uint32_t door_checked_target(const DoorWaypointAction *action)
 {
-    if (action->type != DOOR_ACTION_WAIT || action->go_code != DOOR_WAIT_IN_PLACE ||
+    if (action->type != DOOR_ACTION_NONE || action->go_code != 0 ||
         !(action->v2[0] < door_check_tag && action->v2[0] > door_check_tag - DOOR_ENTITY_COUNT))
         return 0;
     float target = door_check_tag - action->v2[0];
@@ -103,11 +112,11 @@ static uint32_t door_checked_target(const DoorWaypointAction *action)
 
 static void door_make_check(DoorWaypointAction *action, uint32_t id)
 {
-    action->type = DOOR_ACTION_WAIT;
+    action->type = DOOR_ACTION_NONE;
     action->target = 0;
     action->inventory = 0;
-    action->go_code = DOOR_WAIT_IN_PLACE;
-    // The native serializer carries v2.x even for a targetless hold.
+    action->go_code = 0;
+    // Use a targetless marker so the server never reserves the door for the checker.
     action->v2[0] = door_check_tag - (float)id;
     action->v2[1] = 0.0f;
     action->v2[2] = 0.0f;
@@ -160,6 +169,13 @@ static int door_capture_target(DK2ML_Regs *regs, void *user)
     DoorWaypointAction *action = &DOOR_AT(DoorWaypointAction, (void *)regs->rcx, DOOR_ACTION_OFFSET);
     uint32_t id = door_checked_target(action);
     door_request_target = id ? id : (door_unknown(action->target) ? action->target : 0);
+    if (door_request_target && (id || action->type == DOOR_ACTION_CHECK_BUTTON)) {
+        void *human = door_waypoint_owner((void *)regs->rcx);
+        if (human && action->path_index >= 0 && isfinite(action->origin[0]) &&
+            isfinite(action->origin[2])) {
+            door_cut_human_route(human, action->path_index, action->origin[0], action->origin[2], false);
+        }
+    }
     return DK2ML_CALL_ORIGINAL;
 }
 
@@ -178,7 +194,7 @@ static int door_serialize_pre(DK2ML_Regs *regs, void *user)
     uintptr_t caller = regs->stack[0] - (uintptr_t)door_image;
     uint32_t target = action->target;
     switch (caller) {
-        case 0xa263a: // RequestActionWaypointCreation discards targets for native wait orders.
+        case 0xa263a: // The targetless Check Door marker carries its door ID in v2.x.
             if (door_request_target) target = door_request_target;
             break;
         case 0xc32b5: // A door action generated while drawing a path.
@@ -192,7 +208,7 @@ static int door_serialize_pre(DK2ML_Regs *regs, void *user)
         default:
             return DK2ML_CALL_ORIGINAL;
     }
-    if ((!door_action_type(action->type) && action->type != DOOR_ACTION_WAIT) ||
+    if ((!door_action_type(action->type) && action->type != DOOR_ACTION_CHECK_BUTTON) ||
         !door_unknown(target)) return DK2ML_CALL_ORIGINAL;
     DoorWaypointAction *copy = &door_wire_actions[door_wire_depth++];
     memcpy(copy, action, sizeof *copy);
@@ -235,7 +251,8 @@ static void door_default_action_post(DK2ML_Regs *regs, void *user)
                                     point, direction, &distance))
             return;
     }
-    *type = DOOR_ACTION_WAIT;
+    if (*type == DOOR_ACTION_PLANT_CHARGE) return;
+    *type = DOOR_ACTION_CHECK_BUTTON;
     *(uint32_t *)regs->scratch[1] = 0;
 }
 
@@ -245,9 +262,10 @@ static void door_preview(DK2ML_Regs *regs, void *user)
     if (!door_active() || !(uint8_t)regs->rax || !*door_potential) return;
     DoorWaypointAction *action = &DOOR_AT(DoorWaypointAction, *door_potential, DOOR_ACTION_OFFSET);
     if (door_unknown(action->target)) {
-        action->type = DOOR_ACTION_WAIT;
+        if (action->type == DOOR_ACTION_PLANT_CHARGE) return;
+        action->type = DOOR_ACTION_CHECK_BUTTON;
         action->inventory = 0;
-        action->go_code = DOOR_WAIT_IN_PLACE;
+        action->go_code = 0;
     }
 }
 
@@ -276,11 +294,26 @@ static void door_menu_post(DK2ML_Regs *regs, void *user)
     door_menu_unknown = (unsigned)regs->scratch[0];
 }
 
-static int door_equipment_menu(DK2ML_Regs *regs, void *user)
+static int door_filter_equipment_button(DK2ML_Regs *regs, void *user)
 {
-    (void)regs;
     (void)user;
-    return door_active() && door_menu_unknown ? DK2ML_SKIP_ORIGINAL : DK2ML_CALL_ORIGINAL;
+    // The equipment builder explicitly skips a NULL button before advancing its list.
+    if (!door_menu_unknown || !regs->stack || regs->stack[0] != (uintptr_t)door_image + 0x10f224 ||
+        !regs->rdx || ((const DoorMenuDefinition *)regs->rdx)->type == DOOR_ACTION_PLANT_CHARGE)
+        return DK2ML_CALL_ORIGINAL;
+    regs->rax = 0;
+    return DK2ML_SKIP_ORIGINAL;
+}
+
+static int door_allow_charge(DK2ML_Regs *regs, void *user)
+{
+    (void)user;
+    if (!door_menu_unknown || !regs->rdx) return DK2ML_CALL_ORIGINAL;
+    const void *equipment = (const void *)regs->rdx;
+    const DoorMenuDefinition *definition = door_equipment_definition(equipment);
+    if (!definition || definition->type != DOOR_ACTION_PLANT_CHARGE) return DK2ML_CALL_ORIGINAL;
+    regs->rax = door_base_accepts_equipment((void *)regs->rcx, equipment);
+    return DK2ML_SKIP_ORIGINAL;
 }
 
 static bool door_load_icons(void)
@@ -289,10 +322,7 @@ static bool door_load_icons(void)
     if (!door_check_normal)
         door_check_normal = door_load_texture(*door_texture_manager,
             "data/textures/gui_ingame/waypoints/missing_normal.dds", false);
-    if (!door_check_path)
-        door_check_path = door_load_texture(*door_texture_manager,
-            "data/textures/gui_ingame/waypoints/missing_path.dds", false);
-    return door_check_normal && door_check_path;
+    return door_check_normal != 0;
 }
 
 static int door_build_menu(DK2ML_Regs *regs, void *user)
@@ -302,7 +332,7 @@ static int door_build_menu(DK2ML_Regs *regs, void *user)
         !door_unknown(DOOR_AT(uint32_t, (void *)regs->r9, 0x10))) return DK2ML_CALL_ORIGINAL;
     door_menu_unknown = 1;
     if (!door_load_icons()) return DK2ML_SKIP_ORIGINAL;
-    door_check_button.type = DOOR_ACTION_WAIT;
+    door_check_button.type = DOOR_ACTION_CHECK_BUTTON;
     door_check_button.normal = door_check_normal;
     memcpy(door_check_button.tooltip, "Check Door", sizeof "Check Door");
     void **buttons = (void **)DK2ML_Arg(regs, 5);
@@ -312,28 +342,94 @@ static int door_build_menu(DK2ML_Regs *regs, void *user)
     return DK2ML_SKIP_ORIGINAL;
 }
 
-static int door_render_hold_pre(DK2ML_Regs *regs, void *user)
+static int door_render_endpoint(DK2ML_Regs *regs, void *user)
 {
     (void)user;
-    regs->scratch[0] = 0;
-    if (!door_active() || !regs->stack || regs->stack[0] != (uintptr_t)door_image + 0x18ac0f ||
-        (uint32_t)regs->rcx != DOOR_WAIT_IN_PLACE || !regs->r13)
-        return DK2ML_CALL_ORIGINAL;
-    void *waypoint = (void *)regs->r13;
-    DoorWaypointAction *action = &DOOR_AT(DoorWaypointAction, waypoint, DOOR_ACTION_OFFSET);
-    if ((!door_checked_target(action) && (waypoint != *door_potential || !door_unknown(action->target))) ||
-        !door_load_icons()) return DK2ML_CALL_ORIGINAL;
-    uint32_t *texture = (uint32_t *)(door_image + 0x10e20d8 + DOOR_WAIT_IN_PLACE * 0x4c);
-    regs->scratch[0] = (uintptr_t)texture;
-    regs->scratch[1] = *texture;
-    *texture = door_check_path;
+    // Replace the main glyph of the placed waypoint. The native go-code
+    // renderer receives no hold flag and therefore adds no second icon.
+    if (door_active() && regs->stack && regs->stack[0] == (uintptr_t)door_image + 0x18a863 &&
+        regs->r13 && door_checked_target(&DOOR_AT(DoorWaypointAction, (void *)regs->r13, DOOR_ACTION_OFFSET)) &&
+        door_load_icons()) {
+        door_set_texture((void *)regs->rcx, door_check_normal);
+    }
     return DK2ML_CALL_ORIGINAL;
 }
 
-static void door_render_hold_post(DK2ML_Regs *regs, void *user)
+static int door_capture_route(DK2ML_Regs *regs, void *user)
 {
     (void)user;
-    if (regs->scratch[0]) *(uint32_t *)regs->scratch[0] = (uint32_t)regs->scratch[1];
+    regs->scratch[0] = 0;
+    if (door_active() && regs->stack && (int)DK2ML_Arg(regs, 7) == 32) {
+        regs->scratch[0] = regs->rcx;
+        regs->scratch[1] = DK2ML_Arg(regs, 6);
+        regs->scratch[2] = DK2ML_Arg(regs, 8);
+        regs->scratch[3] = DK2ML_Arg(regs, 5);
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void door_end_route(DK2ML_Regs *regs, void *user)
+{
+    (void)user;
+    if (!regs->scratch[0] || !regs->scratch[1] || !regs->scratch[2] || !regs->scratch[3]) return;
+    void *path = (void *)regs->scratch[0];
+    DoorWaypointAction *actions = (DoorWaypointAction *)regs->scratch[1];
+    int *action_count = (int *)regs->scratch[2];
+    int *added = (int *)regs->scratch[3];
+    int old_count = DOOR_AT(int, path, 0x38);
+    if (*action_count < 1 || *action_count > 32 || *added <= 0 || *added > old_count) return;
+    int first_added = old_count - *added;
+
+    for (int i = 0; i < *action_count; ++i) {
+        DoorWaypointAction *action = &actions[i];
+        if (!door_unknown(action->target) ||
+            (!door_action_type(action->type) && action->type != DOOR_ACTION_CHECK_BUTTON)) continue;
+        if (action->path_index < first_added - 1 || action->path_index >= old_count ||
+            !isfinite(action->origin[0]) || !isfinite(action->origin[2])) return;
+        bool appended = false;
+        int cut_index = action->path_index < first_added ? first_added : action->path_index;
+        door_cut_route(path, cut_index, action->origin[0], action->origin[2], &appended);
+        int new_count = DOOR_AT(int, path, 0x38);
+        *added = new_count - first_added;
+        *action_count = i + 1;
+        action->path_index = new_count ? new_count - 1 : 0;
+        door_make_check(action, action->target);
+        return;
+    }
+}
+
+static int door_marker_update_pre(DK2ML_Regs *regs, void *user)
+{
+    (void)user;
+    regs->scratch[0] = (uintptr_t)door_passive_marker;
+    void *waypoint = (void *)regs->rcx;
+    door_passive_marker = door_discovery_ready &&
+        door_checked_target(&DOOR_AT(DoorWaypointAction, waypoint, DOOR_SERVER_ACTION_OFFSET)) ? waypoint : NULL;
+    return DK2ML_CALL_ORIGINAL;
+}
+
+static void door_marker_update_post(DK2ML_Regs *regs, void *user)
+{
+    (void)user;
+    door_passive_marker = (void *)regs->scratch[0];
+}
+
+static int door_keep_marker(DK2ML_Regs *regs, void *user)
+{
+    (void)user;
+    // The native update normally disables a targetless, non-go-code marker.
+    // Keep this annotation through arrival. Normal deletion still owns cleanup.
+    return door_passive_marker == (void *)regs->rcx ? DK2ML_SKIP_ORIGINAL : DK2ML_CALL_ORIGINAL;
+}
+
+static int door_marker_collision(DK2ML_Regs *regs, void *user)
+{
+    (void)user;
+    if (!door_discovery_ready || !regs->rdx ||
+        !door_checked_target(&DOOR_AT(DoorWaypointAction, (void *)regs->rdx, DOOR_SERVER_ACTION_OFFSET)))
+        return DK2ML_CALL_ORIGINAL;
+    regs->rax = 0;
+    return DK2ML_SKIP_ORIGINAL;
 }
 
 static int door_change_action(DK2ML_Regs *regs, void *user)
@@ -344,15 +440,16 @@ static int door_change_action(DK2ML_Regs *regs, void *user)
     uint32_t id = door_checked_target(action);
     uint32_t target = (uint32_t)regs->r9;
     uint32_t type = (uint32_t)regs->rdx;
-    if (id && door_entity(id) && !door_unknown(id) && door_action_type(type)) {
+    if (id && door_entity(id) && (type == DOOR_ACTION_PLANT_CHARGE ||
+                                  (!door_unknown(id) && door_action_type(type)))) {
         if (target && target != id) return DK2ML_CALL_ORIGINAL;
         regs->r9 = id;
         action->v2[0] = 0.0f;
-    } else if (door_action_type(type) || type == DOOR_ACTION_WAIT) {
+    } else if (door_action_type(type) || type == DOOR_ACTION_CHECK_BUTTON) {
         uint32_t candidate = target ? target : action->target;
         if (door_unknown(candidate)) {
             door_make_check(action, candidate);
-            regs->rdx = DOOR_ACTION_WAIT;
+            regs->rdx = DOOR_ACTION_NONE;
             regs->r8 = 0;
             regs->r9 = 0;
         }
@@ -397,10 +494,19 @@ static bool door_discovery_init(uint32_t version)
     door_interaction_range = (void *)(door_image + 0x9efd0);
     door_make_button = (void *)(door_image + 0x10ea70);
     door_load_texture = (void *)(door_image + 0x1eb6f0);
+    door_set_texture = (void *)(door_image + 0x1d0450);
+    door_cut_route = (void *)(door_image + 0x1b8bd0);
+    door_cut_human_route = (void *)(door_image + 0xc2e30);
+    door_waypoint_owner = (void *)(door_image + 0xa17e0);
+    door_equipment_definition = (void *)(door_image + 0x9d570);
+    door_base_accepts_equipment = (void *)(door_image + 0xb0bc0);
     if (!direct_call(door_image + 0x9fb7a, door_image + 0x9efd0) ||
         !direct_call(door_image + 0x11174d, door_image + 0x10f500) ||
-        !direct_call(door_image + 0x11208d, door_image + 0x10f830) ||
-        !direct_call(door_image + 0x18ac0a, door_image + 0x188060))
+        !direct_call(door_image + 0x10f21f, door_image + 0x10ea70) ||
+        !direct_call(door_image + 0x18a85e, door_image + 0x1d0640) ||
+        !direct_call(door_image + 0xc2e7f, door_image + 0x1b8bd0) ||
+        !direct_call(door_image + 0x1b9c02, door_image + 0x1b9170) ||
+        api->GetFieldOffset("ActionWP_Server", "m_action") != DOOR_SERVER_ACTION_OFFSET)
         return false;
     door_discovery_ready =
         hook("Door_Client::Update", door_update, NULL) &&
@@ -411,8 +517,13 @@ static bool door_discovery_init(uint32_t version)
         hook("ActionWP_Client::RequestActionWaypointCreation", door_capture_target, door_restore_target) &&
         hook("sActionWP::Net_SerializeStateWrite", door_serialize_pre, door_serialize_post) &&
         door_hook_at(0x10f500, door_build_menu, NULL) &&
-        door_hook_at(0x10f830, door_equipment_menu, NULL) &&
-        door_hook_at(0x188060, door_render_hold_pre, door_render_hold_post) &&
+        door_hook_at(0x10ea70, door_filter_equipment_button, NULL) &&
+        hook("Door_Client::CanUseEquipment", door_allow_charge, NULL) &&
+        door_hook_at(0x1d0640, door_render_endpoint, NULL) &&
+        door_hook_at(0x1b96d0, door_capture_route, door_end_route) &&
+        hook("ActionWP_Server::Update", door_marker_update_pre, door_marker_update_post) &&
+        hook("ActionWP_Server::Disable", door_keep_marker, NULL) &&
+        hook("Human_Server::OnActionWaypointCollision", door_marker_collision, NULL) &&
         api->Subscribe(DK2ML_EVENT_MAP_LOADED, door_reset, NULL) == DK2ML_OK;
     return door_discovery_ready;
 }
