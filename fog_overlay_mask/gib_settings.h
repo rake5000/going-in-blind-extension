@@ -191,7 +191,7 @@ static bool gib_settings_init(void)
             .structSize = sizeof option,
             .type = DK2ML_OPTION_BOOL,
             .label = GIB_DOOR_LABEL,
-            .tooltip = "Hide door lock status until a friendly trooper reaches interaction range.",
+            .tooltip = "Hide the lock status of closed doors until a friendly trooper reaches interaction range.",
             .value = &check_door_enabled,
             .onChange = gib_save_check_door
         };

@@ -5,6 +5,7 @@
 
 enum {
     DOOR_ENTITY_COUNT = 8192,
+    DOOR_OPENED_OFFSET = 0x1f0,
     DOOR_ACTION_OFFSET = 0x1f0,
     DOOR_ACTION_NONE = 0,
     DOOR_ACTION_CHECK_BUTTON = 7,
@@ -80,7 +81,11 @@ static bool door_active(void)
 
 static bool door_unknown(uint32_t id)
 {
-    return door_active() && door_entity(id) && !(door_revealed[id / 32] & (1u << (id % 32)));
+    if (!door_active()) return false;
+    const void *door = door_entity(id);
+    // Use the same open state as the native door actions without recording a discovery.
+    return door && !DOOR_AT(uint8_t, door, DOOR_OPENED_OFFSET) &&
+        !(door_revealed[id / 32] & (1u << (id % 32)));
 }
 
 static bool door_action_type(uint32_t type)
@@ -488,6 +493,7 @@ static bool door_discovery_init(uint32_t version)
         api->GetFieldOffset("LinkedList<Human_Client>", "owner") != 0x18 ||
         api->GetFieldOffset("ActionWP_Client", "m_action") != DOOR_ACTION_OFFSET ||
         api->GetFieldOffset("GameCommon", "m_entityPool") != 0x2e8 ||
+        api->GetFieldOffset("Door_Client", "m_bOpened") != DOOR_OPENED_OFFSET ||
         *(const uint32_t *)(door_image + 0x7ee9ec) != 13)
         return false;
     door_client = (void **)(door_image + 0x110ede0);
