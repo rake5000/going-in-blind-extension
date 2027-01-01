@@ -5,6 +5,12 @@
 
 enum {
     DOOR_ENTITY_COUNT = 8192,
+    DOOR_ENTITY_POOL_COUNT = 12016, // Includes local map props such as frames and thresholds.
+    DOOR_ENTITY_POOL_OFFSET = 0x2e8,
+    DOOR_ENTITY_TEMPLATE_OFFSET = 0x20,
+    DOOR_TEMPLATE_NAME_OFFSET = 0x8,
+    DOOR_ORIGIN_OFFSET = 0x6c,
+    DOOR_LEFT_OFFSET = 0x78,
     DOOR_OPENED_OFFSET = 0x1f0,
     DOOR_ACTION_OFFSET = 0x1f0,
     DOOR_ACTION_NONE = 0,
@@ -43,6 +49,9 @@ static unsigned char *door_image;
 static void **door_client, **door_potential, **door_humans, **door_texture_manager;
 static void *door_get_type;
 static uint32_t door_revealed[DOOR_ENTITY_COUNT / 32];
+static uint16_t door_frame_ids[DOOR_ENTITY_POOL_COUNT];
+static unsigned door_frame_count;
+static bool door_frames_scanned, door_frame_geometry_ready;
 static uint32_t door_check_normal;
 static DoorMenuDefinition door_check_button;
 static bool (*door_interaction_range)(int, float, float, void *, float *, float *, float *);
@@ -63,7 +72,7 @@ static _Thread_local DoorWaypointAction door_wire_actions[64];
 static void *door_entity(uint32_t id)
 {
     if (!id || id >= DOOR_ENTITY_COUNT || !*door_client) return NULL;
-    void *entity = DOOR_AT(void *, *door_client, 0x2e8 + id * sizeof(void *));
+    void *entity = DOOR_AT(void *, *door_client, DOOR_ENTITY_POOL_OFFSET + id * sizeof(void *));
     if (!entity) return NULL;
     void **vtable = DOOR_AT(void **, entity, 0);
     return vtable[1] == door_get_type ? entity : NULL;
@@ -79,13 +88,58 @@ static bool door_active(void)
     return enable_setting.value && check_door_enabled && door_mission_active();
 }
 
+static bool door_misaligned_with_frame(const void *door)
+{
+    if (!door_frame_geometry_ready) return false;
+    void *const *pool = (void *const *)((const unsigned char *)*door_client + DOOR_ENTITY_POOL_OFFSET);
+    if (!door_frames_scanned) {
+        for (unsigned i = 1; i < DOOR_ENTITY_POOL_COUNT; ++i) {
+            const void *entity = pool[i];
+            if (!entity) continue;
+            const void *definition = DOOR_AT(void *, entity, DOOR_ENTITY_TEMPLATE_OFFSET);
+            if (!definition) continue;
+            const char *name = DOOR_AT(const char *, definition, DOOR_TEMPLATE_NAME_OFFSET);
+            if (name && (strncmp(name, "door_frame_", 11) == 0 ||
+                         strncmp(name, "door_threshold_", 15) == 0))
+                door_frame_ids[door_frame_count++] = (uint16_t)i;
+        }
+        door_frames_scanned = true;
+    }
+
+    // Map authors can rotate a leaf away from the frame while leaving its native open flag clear.
+    // Use the nearest frame or threshold within 35 cm of the leaf's origin.
+    const float *origin = (const float *)((const unsigned char *)door + DOOR_ORIGIN_OFFSET);
+    const void *nearest = NULL;
+    float nearest_distance = 0.35f * 0.35f;
+    for (unsigned i = 0; i < door_frame_count; ++i) {
+        const void *frame = pool[door_frame_ids[i]];
+        if (!frame) continue;
+        const float *position = (const float *)((const unsigned char *)frame + DOOR_ORIGIN_OFFSET);
+        float dx = position[0] - origin[0], dy = position[1] - origin[1], dz = position[2] - origin[2];
+        float distance = dx * dx + dy * dy + dz * dz;
+        if (distance < nearest_distance) {
+            nearest = frame;
+            nearest_distance = distance;
+        }
+    }
+    if (!nearest) return false;
+
+    const float *leaf_axis = (const float *)((const unsigned char *)door + DOOR_LEFT_OFFSET);
+    const float *frame_axis = (const float *)((const unsigned char *)nearest + DOOR_LEFT_OFFSET);
+    float dot = leaf_axis[0] * frame_axis[0] + leaf_axis[2] * frame_axis[2];
+    float leaf_length_sq = leaf_axis[0] * leaf_axis[0] + leaf_axis[2] * leaf_axis[2];
+    float frame_length_sq = frame_axis[0] * frame_axis[0] + frame_axis[2] * frame_axis[2];
+    // Squaring the dot product treats a reversed hinge orientation as the same alignment.
+    const float cos_two_degrees_sq = 0.998782f;
+    return dot * dot < cos_two_degrees_sq * leaf_length_sq * frame_length_sq;
+}
+
 static bool door_unknown(uint32_t id)
 {
     if (!door_active()) return false;
     const void *door = door_entity(id);
-    // Use the same open state as the native door actions without recording a discovery.
-    return door && !DOOR_AT(uint8_t, door, DOOR_OPENED_OFFSET) &&
-        !(door_revealed[id / 32] & (1u << (id % 32)));
+    return door && !(door_revealed[id / 32] & (1u << (id % 32))) &&
+        !DOOR_AT(uint8_t, door, DOOR_OPENED_OFFSET) && !door_misaligned_with_frame(door);
 }
 
 static bool door_action_type(uint32_t type)
@@ -136,6 +190,8 @@ static void door_reset(const DK2ML_Event *event, void *user)
     (void)event;
     (void)user;
     memset(door_revealed, 0, sizeof door_revealed);
+    door_frame_count = 0;
+    door_frames_scanned = false;
 }
 
 static int door_update(DK2ML_Regs *regs, void *user)
@@ -492,10 +548,16 @@ static bool door_discovery_init(uint32_t version)
         api->GetFieldOffset("LinkedList<Human_Client>", "next") != 0x8 ||
         api->GetFieldOffset("LinkedList<Human_Client>", "owner") != 0x18 ||
         api->GetFieldOffset("ActionWP_Client", "m_action") != DOOR_ACTION_OFFSET ||
-        api->GetFieldOffset("GameCommon", "m_entityPool") != 0x2e8 ||
+        api->GetFieldOffset("GameCommon", "m_entityPool") != DOOR_ENTITY_POOL_OFFSET ||
         api->GetFieldOffset("Door_Client", "m_bOpened") != DOOR_OPENED_OFFSET ||
         *(const uint32_t *)(door_image + 0x7ee9ec) != 13)
         return false;
+    door_frame_geometry_ready =
+        api->GetFieldOffset("Entity_Common", "m_pTemplate") == DOOR_ENTITY_TEMPLATE_OFFSET &&
+        api->GetFieldOffset("Entity_Common", "m_origin") == DOOR_ORIGIN_OFFSET &&
+        api->GetFieldOffset("Entity_Common", "m_left") == DOOR_LEFT_OFFSET &&
+        api->GetFieldOffset("Entity_Template", "nameHash") == DOOR_TEMPLATE_NAME_OFFSET &&
+        api->GetFieldOffset("HashedString", "m_pString") == 0;
     door_client = (void **)(door_image + 0x110ede0);
     door_potential = (void **)(door_image + 0x10e20c0);
     door_get_type = door_image + 0xaac60;
