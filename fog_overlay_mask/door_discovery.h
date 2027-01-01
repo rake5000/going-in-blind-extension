@@ -5,7 +5,7 @@
 
 enum {
     DOOR_ENTITY_COUNT = 8192,
-    DOOR_ENTITY_POOL_COUNT = 12016, // Includes local map props such as frames and thresholds.
+    DOOR_ENTITY_POOL_COUNT = 12000, // Includes local map props such as frames and thresholds.
     DOOR_ENTITY_POOL_OFFSET = 0x2e8,
     DOOR_ENTITY_TEMPLATE_OFFSET = 0x20,
     DOOR_TEMPLATE_NAME_OFFSET = 0x8,
@@ -553,6 +553,8 @@ static bool door_discovery_init(uint32_t version)
         *(const uint32_t *)(door_image + 0x7ee9ec) != 13)
         return false;
     door_frame_geometry_ready =
+        api->GetFieldOffset("GameCommon", "m_entityPoolCounter") ==
+            (int)(DOOR_ENTITY_POOL_OFFSET + DOOR_ENTITY_POOL_COUNT * sizeof(void *)) &&
         api->GetFieldOffset("Entity_Common", "m_pTemplate") == DOOR_ENTITY_TEMPLATE_OFFSET &&
         api->GetFieldOffset("Entity_Common", "m_origin") == DOOR_ORIGIN_OFFSET &&
         api->GetFieldOffset("Entity_Common", "m_left") == DOOR_LEFT_OFFSET &&
